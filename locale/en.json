@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sync folder",
+    "description": "Upload a workspace's sessions as a ZIP into a local sync folder. Sync imports packs back into the session area, comparing timestamps to overwrite or create a new session, then deletes the pack."
+  }
+}
