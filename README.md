@@ -9,9 +9,9 @@
 ## 安装
 
 - 在 DSH 插件页的「发现」里搜索安装（市场收录后）
-- 或命令行：`dsh plugin --profile desktop add Steven-Cn-w/dsh-sync-folder`
+- 或命令行：`dsh plugin --profile desktop add github:Steven-Cn-w/dsh-sync-folder`
 
-需要 DSH 0.2.2-rc.1 及以上（在 0.2.2-rc.5 上验证）。
+需要 DSH 0.2.2-rc.1–0.2.x 或 0.3.x（在 0.2.2-rc.5 和 0.3.0-rc.4 上验证）。
 
 ## 界面
 
@@ -49,6 +49,12 @@
 - 同步不包含工作区里的普通项目文件（只包含会话日志与它的子会话）。
 - 包不加密，包含完整对话（可能含密钥、路径、工具输出），请当源码包对待。
 
+## DSH 0.3.0 适配
+
+- Host 路由声明 `auth: 'required'`，只允许本机 owner Peer 操作。
+- 0.3.0 移除了 `sessionProjectionCache.coldSnapshot`；覆盖/导入后改为删除该会话的旧投影缓存条目，下次冷读从日志重算。
+- 覆盖写保持当前 V4 日志格式与 `session/end-seed` 继承标记；只覆盖 V4 日志，其它格式提示需要迁移。
+
 ## 包格式
 
 `.zip` 内：
@@ -66,7 +72,7 @@ sessions/<session-id>.jsonl   header 行 + 每行一个事件
 - 设置/设备 id：`~/.dsh/sync-folder/config.json`
 - 覆盖前备份：`~/.dsh/sync-folder/backups/`
 
-## 已知限制（v0.2）
+## 已知限制
 
 - 只处理会话日志与子智能体会话；不同步工作区的普通项目文件。
 - 同一时间只在一台电脑上改同一个会话最稳妥（两边都改同一会话时按时间新旧取舍，

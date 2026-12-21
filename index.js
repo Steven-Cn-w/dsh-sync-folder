@@ -173,10 +173,27 @@ function titleOf(events) {
   return undefined
 }
 
-/** On-disk header line always carries `type: "session"`; the service header may omit it. */
-function fileHeader(header) {
-  if (header?.type === 'session') return header
-  return { ...header, type: 'session' }
+/**
+ * Current on-disk header line (DSH format v4). Only these fields belong in the
+ * physical header; `type` is on-disk-only and `delegationDepth` is required
+ * even when the logical header omits it.
+ */
+function physicalHeader(header, cwd) {
+  const src = header && typeof header === 'object' ? header : {}
+  const out = {
+    type: 'session',
+    version: Number.isSafeInteger(src.version) ? src.version : 4,
+    id: src.id,
+    createdAt: src.createdAt,
+  }
+  const dir = typeof cwd === 'string' ? cwd : src.cwd
+  if (typeof dir === 'string') out.cwd = dir
+  if (typeof src.parentSession === 'string') out.parentSession = src.parentSession
+  out.isSeeded = src.isSeeded === true
+  if (typeof src.origin === 'string') out.origin = src.origin
+  out.delegationDepth = Number.isSafeInteger(src.delegationDepth) ? src.delegationDepth : 0
+  if (typeof src.agentPreset === 'string') out.agentPreset = src.agentPreset
+  return out
 }
 
 /** Strip the on-disk-only `type` before handing a header to sessionPersistence.create. */
@@ -187,7 +204,7 @@ function logicalHeader(header) {
 }
 
 function canonicalLog(header, events) {
-  const lines = [JSON.stringify(fileHeader(header))]
+  const lines = [JSON.stringify(physicalHeader(header))]
   for (const e of events) lines.push(JSON.stringify(e))
   return Buffer.from(`${lines.join('\n')}\n`, 'utf8')
 }
@@ -208,7 +225,7 @@ function parseCanonical(buf) {
 
 function zstdLog(header, events) {
   const opts = { params: { [zc.ZSTD_c_checksumFlag]: 1 } }
-  const frames = [zstdCompressSync(Buffer.from(`${JSON.stringify(fileHeader(header))}\n`, 'utf8'), opts)]
+  const frames = [zstdCompressSync(Buffer.from(`${JSON.stringify(physicalHeader(header))}\n`, 'utf8'), opts)]
   for (let offset = 0; offset < events.length; offset += 100) {
     const chunk = events.slice(offset, offset + 100).map((e) => JSON.stringify(e)).join('\n') + '\n'
     frames.push(zstdCompressSync(Buffer.from(chunk, 'utf8'), opts))
@@ -216,10 +233,31 @@ function zstdLog(header, events) {
   return Buffer.concat(frames)
 }
 
-async function seedProjectionCache(ctx, header, inheritedEventCount, events) {
+/** Write the same physical encoding as the JSONL artifact we are replacing. */
+function encodeStoredLog(path, header, events) {
+  return path.toLowerCase().endsWith('.zstd') ? zstdLog(header, events) : canonicalLog(header, events)
+}
+
+/**
+ * Refresh projections after a session log is imported or replaced.
+ * DSH 0.2.x had SessionProjectionCache.coldSnapshot(); 0.3.0 removed it.
+ * Its cache is derived data, so drop the stale row through the same table
+ * invalidation dsh-session-manager uses; the next cold read refolds from the log.
+ */
+async function refreshProjectionCache(ctx, sessionId, header, inheritedEventCount, events) {
   const cache = ctx.get('sessionProjectionCache')
-  if (!cache || typeof cache.coldSnapshot !== 'function') return false
-  try { await Promise.resolve(cache.coldSnapshot(header, inheritedEventCount, events)); return true } catch { return false }
+  if (!cache) return false
+  if (typeof cache.coldSnapshot === 'function') {
+    try { await Promise.resolve(cache.coldSnapshot(header, inheritedEventCount, events)); return true } catch { /* try table invalidation */ }
+  }
+  try {
+    const table = typeof cache.requireTable === 'function' ? cache.requireTable() : cache.table
+    if (table && typeof table.delete === 'function') {
+      await Promise.resolve(table.delete(sessionId))
+      return true
+    }
+  } catch { /* cache refresh is best effort */ }
+  return false
 }
 
 async function verifyStored(ctx, persistence, sessionId, expectedCount) {
@@ -238,9 +276,9 @@ async function appendAll(handle, events) {
 }
 
 function buildExportHeader(sourceHeader, id, cwd, idMap) {
-  const header = { ...logicalHeader(sourceHeader), id, cwd }
-  if (typeof sourceHeader?.parentSession === 'string' && idMap.has(sourceHeader.parentSession)) {
-    header.parentSession = idMap.get(sourceHeader.parentSession)
+  const header = { ...logicalHeader(physicalHeader(sourceHeader, cwd)), id, cwd }
+  if (typeof header.parentSession === 'string' && idMap.has(header.parentSession)) {
+    header.parentSession = idMap.get(header.parentSession)
   }
   return header
 }
@@ -498,6 +536,7 @@ async function applyPack(ctx, ws, parsed) {
         else if (item.updatedAt > localUpdated) {
           if (local.live !== undefined) action = 'skip-live'
           else if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') action = 'skip-format'
+          else if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) action = 'skip-format'
           else action = 'overwrite'
         } else {
           action = 'newid'
@@ -540,8 +579,8 @@ async function applyPack(ctx, ws, parsed) {
         const st = await localStat(persistence, oldId)
         const path = st?.location?.path
         if (typeof path !== 'string' || path === '') throw new Error('会话没有可覆盖的日志文件')
-        const newHeader = { ...logicalHeader(item.header), cwd: ws.path }
-        const bytes = zstdLog(newHeader, item.events)
+        const newHeader = { ...logicalHeader(physicalHeader(item.header, ws.path)), cwd: ws.path }
+        const bytes = encodeStoredLog(path, newHeader, item.events)
         const backup = await backupArtifact(path, oldId)
         await writeAtomic(path, bytes)
         const ok = await verifyStored(ctx, persistence, oldId, item.events.length)
@@ -549,7 +588,7 @@ async function applyPack(ctx, ws, parsed) {
           await copyFile(backup, path)
           throw new Error('覆盖后回读校验失败，已恢复原文件')
         }
-        await seedProjectionCache(ctx, newHeader, item.inheritedEventCount, item.events)
+        await refreshProjectionCache(ctx, oldId, newHeader, item.inheritedEventCount, item.events)
         result.overwritten.push({ id: oldId, backup })
         result.changed = true
         continue
@@ -576,7 +615,7 @@ async function applyPack(ctx, ws, parsed) {
       if (!isSubagent && typeof ws.attachSession === 'function') {
         try { await ws.attachSession(targetId) } catch { /* session still exists even if attach fails */ }
       }
-      await seedProjectionCache(ctx, header, item.inheritedEventCount, events)
+      await refreshProjectionCache(ctx, targetId, header, item.inheritedEventCount, events)
       result.imported.push({ sourceId: oldId, id: targetId, copy: item.action === 'newid' })
       result.changed = true
     } catch (error) {
@@ -730,8 +769,13 @@ async function readJson(req) {
 }
 
 export function apply(ctx) {
-  const handler = async (req, res) => {
+  const handler = async (req, res, peer) => {
     try {
+      // DSH 0.3.0 passes the admitted Peer to authenticated HTTP handlers. Older
+      // DSH versions pass nothing; only a present non-owner peer is rejected.
+      if (peer !== undefined && peer?.principal?.kind !== 'owner') {
+        return sendJson(res, 403, { ok: false, code: 'forbidden', message: '仅允许本机所有者操作' })
+      }
       if (!isAcceptableOrigin(req)) return sendJson(res, 403, { ok: false, code: 'forbidden', message: '拒绝了跨站请求' })
       const url = new URL(req.url ?? '/', 'http://localhost')
       const path = url.pathname
@@ -790,6 +834,6 @@ export function apply(ctx) {
     }
   }
 
-  const dispose = ctx.webServer.register({ kind: 'prefix', path: ROUTE, handler })
+  const dispose = ctx.webServer.register({ kind: 'prefix', path: ROUTE, auth: 'required', handler })
   ctx.effect(() => dispose, 'dsh-sync-folder: http')
 }
