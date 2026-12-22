@@ -2,8 +2,8 @@
  * dsh-sync-folder — browser half.
  *
  * Adds 「上传」「同步」「设置」 next to the workspace/session title
- * (conversation.session.header.actions) and a small modal in shell.overlay for
- * the sync-folder path and operation results.
+ * (conversation.session.header.actions) and small modals in shell.overlay for
+ * the sync-folder path, per-operation session selection, and results.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-sync-folder',
@@ -23,8 +23,9 @@ window.__ModuleLoader__.load({
       'busy.hint': '操作完成前请不要关闭窗口或切换会话。',
       'busy.upload': '正在上传会话…',
       'busy.sync': '正在同步会话…',
+      'busy.plan': '正在读取会话列表…',
       'settings.title': '同步文件夹',
-      'settings.hint': '选本机同步文件夹（也可以直接改路径）。上传会把当前工作区的会话打包放进去；同步会从里面导入别的电脑传来的包。',
+      'settings.hint': '选本机同步文件夹（也可以直接改路径）。点上传或同步后可选择会话；上传打包进同步文件夹，同步从里面导入别的电脑的包。',
       'settings.placeholder': '例如 D:\\Sync\\DSH-sync',
       'settings.pick': '选择文件夹…',
       'settings.picking': '选择中…',
@@ -35,12 +36,16 @@ window.__ModuleLoader__.load({
       'result.title': '同步文件夹',
       'result.close': '关闭',
       'result.closeReload': '关闭并刷新页面',
-      'result.reloadNote': '有会话被覆盖，关闭后页面会刷新以显示最新内容。',
+      'result.reloadNote': '有会话被覆盖或合并，关闭后页面会刷新以显示最新内容。',
       'result.upload': '{file} · {count} 个会话 · {size}',
       'result.uploadReplaced': '{file} · {count} 个会话 · {size}（已覆盖原有备份）',
+      'result.uploadAttachments': '已打包附件：{count} 个 · {size}',
+      'result.attachmentsMissing': '注意：本机缺少 {count} 个被会话引用的附件对象，未打包（只影响本来就已缺失的旧附件）',
       'result.deleted': '已删除原包',
       'result.kept': '有失败项，原包保留',
-      'result.counts': '新建 {imported} · 覆盖 {overwritten} · 相同 {identical} · 失败 {failed}',
+      'result.keptUnselected': '还有 {count} 个未选择的会话，原包保留',
+      'result.counts': '新建 {imported} · 覆盖 {overwritten} · 合并 {merged} · 相同 {identical} · 失败 {failed}',
+      'result.attachments': '附件 {total} 个：新增 {imported} · 已存在 {existing}',
       'result.skippedPackages': '跳过的包：',
       'result.failure': '{id}: {reason}',
       'result.skipped': '{file}: {message}',
@@ -48,6 +53,28 @@ window.__ModuleLoader__.load({
       'result.noChanges': '没有可处理的包',
       'result.failed': '操作失败',
       'result.deleteError': '删除原包失败：{message}',
+      'select.uploadTitle': '选择要上传的会话',
+      'select.syncTitle': '选择要同步的会话',
+      'select.uploadHint': '只打包勾选的会话及它们引用的附件。上传会覆盖本机此工作区原有的同步包，未选的会话不会进入新包。',
+      'select.syncHint': '只处理勾选的会话及它们引用的附件；未选的会话会留在原包里，原包不会删除。',
+      'select.all': '全选',
+      'select.none': '全不选',
+      'select.selected': '已选 {count} / {total} 个',
+      'select.empty.upload': '当前工作区没有可上传的会话',
+      'select.empty.sync': '没有找到可同步的会话（或没有其他电脑的包）',
+      'select.confirm.upload': '上传所选 {count} 个',
+      'select.confirm.sync': '同步所选 {count} 个',
+      'select.untitled': '未命名会话',
+      'select.child': '子会话',
+      'select.action.create': '新建',
+      'select.action.overwrite': '覆盖本机',
+      'select.action.merge': '合并历史（两边分叉）',
+      'select.action.newid': '另存为新会话（本机较新）',
+      'select.action.identical': '已一致',
+      'select.action.skip-live': '本机打开中，不能修改',
+      'select.action.skip-format': '格式需迁移，不能修改',
+      'select.action.failed': '预检失败',
+      'select.cancel': '取消',
     }
     const EN = {
       upload: 'Upload',
@@ -58,8 +85,9 @@ window.__ModuleLoader__.load({
       'busy.hint': 'Do not close the window or switch sessions while this is running.',
       'busy.upload': 'Uploading sessions…',
       'busy.sync': 'Syncing sessions…',
+      'busy.plan': 'Loading sessions…',
       'settings.title': 'Sync folder',
-      'settings.hint': 'Choose the local sync folder (or edit the path directly). Upload packs the current workspace there; Sync imports packs from other computers.',
+      'settings.hint': 'Choose the local sync folder (or edit the path directly). After clicking Upload or Sync you can choose sessions; Upload packs them into the folder, Sync imports packs from other computers.',
       'settings.placeholder': 'e.g. D:\\Sync\\DSH-sync',
       'settings.pick': 'Choose folder…',
       'settings.picking': 'Choosing…',
@@ -70,12 +98,16 @@ window.__ModuleLoader__.load({
       'result.title': 'Sync folder',
       'result.close': 'Close',
       'result.closeReload': 'Close and reload',
-      'result.reloadNote': 'Some sessions were overwritten. Close this dialog to reload and see the new content.',
+      'result.reloadNote': 'Some sessions were overwritten or merged. Close this dialog to reload and see the new content.',
       'result.upload': '{file} · {count} sessions · {size}',
       'result.uploadReplaced': '{file} · {count} sessions · {size} (replaced existing backup)',
+      'result.uploadAttachments': 'Attachments packed: {count} · {size}',
+      'result.attachmentsMissing': 'Note: {count} referenced attachment objects are missing locally and were not packed (only pre-existing missing attachments are affected)',
       'result.deleted': 'Source pack deleted',
       'result.kept': 'Kept the pack because some items failed',
-      'result.counts': 'new {imported} · overwritten {overwritten} · same {identical} · failed {failed}',
+      'result.keptUnselected': '{count} unselected session(s) remain — kept the pack',
+      'result.counts': 'new {imported} · overwritten {overwritten} · merged {merged} · same {identical} · failed {failed}',
+      'result.attachments': 'Attachments {total}: new {imported} · already present {existing}',
       'result.skippedPackages': 'Skipped packs:',
       'result.failure': '{id}: {reason}',
       'result.skipped': '{file}: {message}',
@@ -83,6 +115,28 @@ window.__ModuleLoader__.load({
       'result.noChanges': 'Nothing to process',
       'result.failed': 'Operation failed',
       'result.deleteError': 'Could not delete the source pack: {message}',
+      'select.uploadTitle': 'Choose sessions to upload',
+      'select.syncTitle': 'Choose sessions to sync',
+      'select.uploadHint': 'Only the checked sessions and their referenced attachments are packed. Upload overwrites the existing pack for this workspace on this computer; unselected sessions are not included.',
+      'select.syncHint': 'Only the checked sessions and their referenced attachments are processed. Unselected sessions stay in the pack, and the pack is kept.',
+      'select.all': 'Select all',
+      'select.none': 'Select none',
+      'select.selected': '{count} of {total} selected',
+      'select.empty.upload': 'No sessions available to upload in this workspace',
+      'select.empty.sync': 'No sessions to sync (or no pack from another computer)',
+      'select.confirm.upload': 'Upload {count} selected',
+      'select.confirm.sync': 'Sync {count} selected',
+      'select.untitled': 'Untitled session',
+      'select.child': 'subagent',
+      'select.action.create': 'new',
+      'select.action.overwrite': 'overwrite local',
+      'select.action.merge': 'merge history (branches diverged)',
+      'select.action.newid': 'save as new session (local newer)',
+      'select.action.identical': 'already identical',
+      'select.action.skip-live': 'open locally; cannot modify',
+      'select.action.skip-format': 'needs migration; cannot modify',
+      'select.action.failed': 'preflight failed',
+      'select.cancel': 'Cancel',
     }
 
     const CSS = [
@@ -121,6 +175,18 @@ window.__ModuleLoader__.load({
       '.dshsf-line.is-error{color:var(--dsw-alias-state-error-primary,#dc2626)}',
       '.dshsf-note{margin-top:10px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
       '.dshsf-error{margin-top:8px;font-size:12px;color:var(--dsw-alias-state-error-primary,#dc2626)}',
+      '.dshsf-toolbar{display:flex;align-items:center;gap:8px;margin:8px 0}',
+      '.dshsf-toolbar .dshsf-secondary{height:26px;padding:0 10px;font-size:12px}',
+      '.dshsf-count{margin-left:auto;font-size:12px;color:var(--dsw-alias-label-secondary)}',
+      '.dshsf-list{max-height:min(46vh,420px);overflow:auto;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;margin:8px 0;padding:4px}',
+      '.dshsf-row{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer}',
+      '.dshsf-row:hover{background:var(--dsw-alias-bg-layer-2)}',
+      '.dshsf-row.is-disabled{opacity:.55;cursor:default}',
+      '.dshsf-row.is-child{padding-left:24px}',
+      '.dshsf-row input[type=checkbox]{margin:2px 0 0;flex:none}',
+      '.dshsf-row-main{min-width:0;flex:1}',
+      '.dshsf-row-title{font-size:13px;line-height:1.45;word-break:break-word}',
+      '.dshsf-row-sub{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);margin-top:2px;word-break:break-all}',
     ].join('')
 
     /* ------------------------------------------------------------------ */
@@ -136,6 +202,10 @@ window.__ModuleLoader__.load({
       settingsLoading: false,
       saving: false,
       picking: false,
+      planOp: null,
+      planSessionId: '',
+      plan: null,
+      selection: {},
     }
     let pickDirectory = null
     const listeners = new Set()
@@ -159,6 +229,9 @@ window.__ModuleLoader__.load({
       if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
       return `${n} B`
     }
+    function selectionKey(op, item) {
+      return op === 'upload' ? String(item.id) : `${item.file}::${item.id}`
+    }
 
     async function postJson(op, body) {
       const response = await fetch(`${ROUTE}/${op}`, {
@@ -171,11 +244,67 @@ window.__ModuleLoader__.load({
       return json
     }
 
+    async function getJson(path) {
+      const response = await fetch(`${ROUTE}/${path}`)
+      let json
+      try { json = await response.json() } catch { throw new Error('响应不是合法 JSON') }
+      return json
+    }
+
     async function startOperation(op, sessionId) {
       if (snapshot.busy) return
+      setSnapshot({ busy: true, busyOp: 'plan', dialog: 'busy', result: null, needsReload: false })
+      try {
+        const json = await getJson(`plan?op=${encodeURIComponent(op)}&sessionId=${encodeURIComponent(sessionId)}`)
+        if (json && json.ok === false && json.code === 'no-folder') {
+          setSnapshot({
+            busy: false,
+            busyOp: null,
+            dialog: 'settings',
+            settingsLoading: false,
+            settingsFolder: '',
+            settingsError: json.message || '',
+          })
+          return
+        }
+        if (!json?.ok) {
+          setSnapshot({
+            busy: false,
+            busyOp: null,
+            dialog: 'result',
+            result: json && typeof json === 'object' ? json : { ok: false, message: '读取会话列表失败' },
+            needsReload: false,
+          })
+          return
+        }
+        setSnapshot({
+          busy: false,
+          busyOp: null,
+          dialog: 'select',
+          planOp: op,
+          planSessionId: sessionId,
+          plan: json,
+          selection: {},
+          needsReload: false,
+        })
+      } catch (error) {
+        setSnapshot({ busy: false, busyOp: null, dialog: 'result', result: { ok: false, message: errorMessage(error) }, needsReload: false })
+      }
+    }
+
+    async function confirmOperation() {
+      if (snapshot.busy) return
+      const op = snapshot.planOp
+      const sessionId = snapshot.planSessionId
+      const items = Array.isArray(snapshot.plan?.items) ? snapshot.plan.items : []
+      const chosen = items.filter((item) => snapshot.selection[selectionKey(op, item)] === true)
+      if (chosen.length === 0) return
+      const body = op === 'upload'
+        ? { sessionId, sessionIds: chosen.map((item) => item.id) }
+        : { sessionId, selection: chosen.map((item) => ({ file: item.file, id: item.id })) }
       setSnapshot({ busy: true, busyOp: op, dialog: 'busy', result: null, needsReload: false })
       try {
-        const json = await postJson(op, { sessionId })
+        const json = await postJson(op, body)
         if (json && json.ok === false && json.code === 'no-folder') {
           setSnapshot({
             busy: false,
@@ -250,7 +379,7 @@ window.__ModuleLoader__.load({
     function closeDialog() {
       if (snapshot.dialog === 'busy') return
       const reload = snapshot.needsReload
-      setSnapshot({ dialog: null, needsReload: false })
+      setSnapshot({ dialog: null, needsReload: false, plan: null, planOp: null, planSessionId: '', selection: {} })
       if (reload) window.location.reload()
     }
 
@@ -295,6 +424,12 @@ window.__ModuleLoader__.load({
       }
       if (typeof result.fileName === 'string') {
         lines.push({ key: 'upload', text: t(result.replaced ? 'result.uploadReplaced' : 'result.upload', { file: result.fileName, count: result.sessionCount ?? 0, size: sizeLabel(result.bytes) }) })
+        if (Number(result.attachmentCount) > 0) {
+          lines.push({ key: 'upload-attachments', text: t('result.uploadAttachments', { count: result.attachmentCount, size: sizeLabel(result.attachmentBytes) }) })
+        }
+        if (Number(result.missingAttachmentCount) > 0) {
+          lines.push({ key: 'upload-attachments-missing', text: t('result.attachmentsMissing', { count: result.missingAttachmentCount }), error: true })
+        }
         return lines
       }
       const processed = Array.isArray(result.processed) ? result.processed : []
@@ -309,15 +444,28 @@ window.__ModuleLoader__.load({
         const counts = t('result.counts', {
           imported: p.imported?.length ?? 0,
           overwritten: p.overwritten?.length ?? 0,
+          merged: p.merged?.length ?? 0,
           identical: p.identical?.length ?? 0,
           failed: p.failures?.length ?? 0,
         })
         lines.push({ key: `counts-${i}`, text: counts })
+        if (Number(p.attachmentCount) > 0) {
+          lines.push({
+            key: `attachments-${i}`,
+            text: t('result.attachments', {
+              total: p.attachmentCount,
+              imported: p.attachmentsImported ?? 0,
+              existing: p.attachmentsExisting ?? 0,
+            }),
+          })
+        }
         for (const f of p.failures ?? []) {
           lines.push({ key: `fail-${i}-${f.id}`, text: `✗ ${t('result.failure', { id: f.id, reason: f.reason })}`, error: true })
         }
         if (p.deleted) lines.push({ key: `del-${i}`, text: `✓ ${t('result.deleted')}` })
-        else lines.push({ key: `keep-${i}`, text: t('result.kept') })
+        else if (Number(p.unselectedCount) > 0 && (p.failures?.length ?? 0) === 0) {
+          lines.push({ key: `keep-${i}`, text: t('result.keptUnselected', { count: p.unselectedCount }) })
+        } else lines.push({ key: `keep-${i}`, text: t('result.kept') })
         if (typeof p.deleteError === 'string') {
           lines.push({ key: `delerr-${i}`, text: t('result.deleteError', { message: p.deleteError }), error: true })
         }
@@ -326,6 +474,120 @@ window.__ModuleLoader__.load({
         lines.push({ key: `skip-${sp.file}-${sp.reason}`, text: t('result.skipped', { file: sp.file, message: sp.message || sp.reason }) })
       }
       return lines
+    }
+
+    function SelectionDialog({ t }) {
+      const s = useSnapshot()
+      const op = s.planOp === 'sync' ? 'sync' : 'upload'
+      const items = Array.isArray(s.plan?.items) ? s.plan.items : []
+      const skipped = Array.isArray(s.plan?.skippedPackages) ? s.plan.skippedPackages : []
+      const byKey = new Map()
+      for (const item of items) byKey.set(selectionKey(op, item), item)
+      const children = new Map()
+      for (const item of items) {
+        const key = selectionKey(op, item)
+        const parentKey = op === 'upload'
+          ? (typeof item.parentSession === 'string' ? item.parentSession : null)
+          : (typeof item.parentSession === 'string' ? `${item.file}::${item.parentSession}` : null)
+        if (!parentKey || !byKey.has(parentKey)) continue
+        const list = children.get(parentKey) ?? []
+        list.push(key)
+        children.set(parentKey, list)
+      }
+      const selectableCount = items.filter((item) => item.selectable !== false).length
+      const selectedCount = items.filter((item) => s.selection[selectionKey(op, item)] === true).length
+
+      function toggle(item) {
+        const key = selectionKey(op, item)
+        const next = { ...s.selection }
+        const want = next[key] !== true
+        const visit = (node, on) => {
+          const nodeKey = selectionKey(op, node)
+          if (on) {
+            if (node.selectable === false) return
+            next[nodeKey] = true
+          } else {
+            delete next[nodeKey]
+          }
+          for (const childKey of children.get(nodeKey) ?? []) {
+            const child = byKey.get(childKey)
+            if (child) visit(child, on)
+          }
+        }
+        visit(item, want)
+        setSnapshot({ selection: next })
+      }
+
+      function selectAll(on) {
+        const next = {}
+        if (on) for (const item of items) if (item.selectable !== false) next[selectionKey(op, item)] = true
+        setSnapshot({ selection: next })
+      }
+
+      const titleKey = op === 'upload' ? 'select.uploadTitle' : 'select.syncTitle'
+      const hintKey = op === 'upload' ? 'select.uploadHint' : 'select.syncHint'
+      const emptyKey = op === 'upload' ? 'select.empty.upload' : 'select.empty.sync'
+      const confirmKey = op === 'upload' ? 'select.confirm.upload' : 'select.confirm.sync'
+      const confirmDisabled = selectedCount === 0 || s.busy
+
+      return h('div', { className: 'dshsf-backdrop', onClick: closeDialog },
+        h('div', {
+          className: 'dshsf-dialog', role: 'dialog', 'aria-modal': 'true',
+          'aria-label': t(titleKey), onClick: (event) => event.stopPropagation(),
+        },
+          h('div', { className: 'dshsf-head' },
+            h('div', { className: 'dshsf-title' }, t(titleKey)),
+            h('button', { type: 'button', className: 'dshsf-close', onClick: closeDialog, 'aria-label': t('result.close') }, '×'),
+          ),
+          h('div', { className: 'dshsf-hint' }, t(hintKey)),
+          items.length === 0
+            ? h('div', { className: 'dshsf-note' }, t(emptyKey))
+            : h('div', null,
+              h('div', { className: 'dshsf-toolbar' },
+                h('button', { type: 'button', className: 'dshsf-secondary', onClick: () => selectAll(true), disabled: selectableCount === 0 }, t('select.all')),
+                h('button', { type: 'button', className: 'dshsf-secondary', onClick: () => selectAll(false), disabled: selectedCount === 0 }, t('select.none')),
+                h('span', { className: 'dshsf-count' }, t('select.selected', { count: selectedCount, total: selectableCount })),
+              ),
+              h('div', { className: 'dshsf-list' },
+                items.map((item) => {
+                  const key = selectionKey(op, item)
+                  const disabled = item.selectable === false
+                  const parentKey = op === 'upload'
+                    ? (typeof item.parentSession === 'string' ? item.parentSession : null)
+                    : (typeof item.parentSession === 'string' ? `${item.file}::${item.parentSession}` : null)
+                  const nested = parentKey !== null && byKey.has(parentKey)
+                  const subParts = op === 'upload'
+                    ? [item.id]
+                    : [t(`select.action.${item.action}`), item.file, ...(item.message ? [item.message] : [])]
+                  if (nested) subParts.push(t('select.child'))
+                  return h('label', {
+                    key, className: `dshsf-row${nested ? ' is-child' : ''}${disabled ? ' is-disabled' : ''}`,
+                  },
+                    h('input', {
+                      type: 'checkbox', checked: s.selection[key] === true, disabled,
+                      onChange: () => toggle(item),
+                    }),
+                    h('div', { className: 'dshsf-row-main' },
+                      h('div', { className: 'dshsf-row-title' }, item.title || t('select.untitled')),
+                      h('div', { className: 'dshsf-row-sub' }, subParts.join(' · ')),
+                    ),
+                  )
+                }),
+              ),
+            ),
+          skipped.length > 0 ? h('div', { className: 'dshsf-note' },
+            skipped.map((sp) => h('div', {
+              key: `skip-${sp.file}-${sp.reason}`, className: 'dshsf-error',
+            }, t('result.skipped', { file: sp.file, message: sp.message || sp.reason }))),
+          ) : null,
+          h('div', { className: 'dshsf-actions' },
+            h('button', { type: 'button', className: 'dshsf-secondary', onClick: closeDialog }, t('select.cancel')),
+            h('button', {
+              type: 'button', className: 'dshsf-primary', onClick: confirmOperation,
+              disabled: confirmDisabled,
+            }, t(confirmKey, { count: selectedCount })),
+          ),
+        ))
     }
 
     function BusyDialog({ t, op }) {
@@ -344,7 +606,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('keyup', swallow, true)
         }
       }, [])
-      const opKey = op === 'upload' ? 'busy.upload' : 'busy.sync'
+      const opKey = op === 'upload' ? 'busy.upload' : op === 'sync' ? 'busy.sync' : 'busy.plan'
       return h('div', { className: 'dshsf-backdrop' },
         h('div', {
           ref, className: 'dshsf-dialog', tabIndex: -1, role: 'alertdialog', 'aria-modal': 'true',
@@ -365,6 +627,7 @@ window.__ModuleLoader__.load({
       const s = useSnapshot()
       if (s.dialog === null) return null
       if (s.dialog === 'busy') return h(BusyDialog, { t, op: s.busyOp || 'sync' })
+      if (s.dialog === 'select') return h(SelectionDialog, { t })
 
       if (s.dialog === 'settings') {
         return h('div', { className: 'dshsf-backdrop', onClick: closeDialog },

@@ -1,17 +1,19 @@
 /**
  * dsh-sync-folder — Host half.
  *
- * Exposes four same-origin endpoints under /sync-folder:
+ * Exposes same-origin endpoints under /sync-folder:
  *   GET  /status?sessionId=…   current folder + workspace info
+ *   GET  /plan?op=upload|sync&sessionId=…   selectable sessions
  *   POST /config               save the local sync folder
- *   POST /upload               pack the workspace's sessions into a ZIP in the folder
- *   POST /sync                 import matching ZIPs from the folder
+ *   POST /upload               pack the selected sessions into a ZIP in the folder
+ *   POST /sync                 import selected sessions from matching ZIPs
  *
- * Sync rules: compare each session's last event time against the local copy.
+ * Sync rules: compare each session's history against the local copy.
  *   - no local session             → create it (same id, local title/history)
- *   - pack newer                   → overwrite the local session (cold sessions only)
- *   - local newer                  → keep local, import the pack as a new session
- *   - equal                        → skip
+ *   - pack drills into local       → overwrite the local session (cold sessions only)
+ *   - local already contains pack  → skip
+ *   - diverged                     → merge messages into the same local session
+ *                                    (cold V4 sessions only; rebuild lifecycle + validate)
  * Packs uploaded by this machine are never consumed here. A pack is deleted only
  * when every session in it was handled without failure.
  */
@@ -20,14 +22,17 @@ import { join, basename, resolve, dirname, isAbsolute } from 'node:path'
 import { mkdir, readFile, writeFile, readdir, rename, unlink, copyFile, stat as fsStat } from 'node:fs/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { zstdCompressSync, constants as zc } from 'node:zlib'
-import { createZip, readZip } from './lib/zip.js'
+import { pathToFileURL } from 'node:url'
+import { createZip, readZip, MAX_ENTRIES as MAX_ZIP_ENTRIES } from './lib/zip.js'
+import { collectAttachmentsForPack, validatePackAttachments, importPackAttachments, collectAttachmentRefs } from './lib/attachments.js'
 
 export const name = 'dsh-sync-folder'
 export const inject = ['webServer']
 
 const ROUTE = '/sync-folder'
 const FORMAT = 'dsh-sync-folder'
-const FORMAT_VERSION = 1
+const FORMAT_VERSION = 2
+const SUPPORTED_FORMAT_VERSIONS = new Set([1, FORMAT_VERSION])
 const PAGE = 500
 const MAX_EVENTS = 400_000
 const MAX_BODY_BYTES = 256 * 1024
@@ -45,6 +50,12 @@ function dshHome() {
 function dataDir() { return join(dshHome(), 'sync-folder') }
 function configFile() { return join(dataDir(), 'config.json') }
 function backupsDir() { return join(dataDir(), 'backups') }
+function isSupportedFormatVersion(version) { return SUPPORTED_FORMAT_VERSIONS.has(version) }
+function attachmentsRoot(ctx) {
+  const store = ctx.get('attachments')
+  if (store && typeof store.root === 'string' && store.root !== '') return store.root
+  return join(dshHome(), 'attachments', 'v1')
+}
 
 async function loadConfig() {
   try {
@@ -173,6 +184,363 @@ function titleOf(events) {
   return undefined
 }
 
+function cachedTitleForHeader(ctx, header) {
+  try {
+    const cache = ctx.get('sessionProjectionCache')
+    if (!cache || typeof cache.checkpointRowsForHeader !== 'function') return undefined
+    const rows = cache.checkpointRowsForHeader(header, { acceptLowerFormatVersion: true })
+    const title = rows?.title?.val
+    return typeof title === 'string' && title.trim() !== '' ? title : undefined
+  } catch { return undefined }
+}
+
+const MERGE_MESSAGE_TYPES = new Set(['user/message', 'assistant/message', 'tool/result'])
+
+function mergeMessageKey(event) {
+  let data = event?.data
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    if ('turn' in data || 'step' in data) {
+      const { turn: _turn, step: _step, ...rest } = data
+      data = rest
+    }
+  }
+  return `${event?.type ?? ''}\u0000${event?.time ?? ''}\u0000${JSON.stringify(data)}`
+}
+
+function mergeMessageKeys(events) {
+  const keys = new Set()
+  for (const event of events) {
+    if (MERGE_MESSAGE_TYPES.has(event?.type) && event?.surfaceOp === 'append') keys.add(mergeMessageKey(event))
+  }
+  return keys
+}
+
+function eventPrefixLength(localEvents, packEvents) {
+  let n = 0
+  const max = Math.min(localEvents.length, packEvents.length)
+  while (n < max && JSON.stringify(localEvents[n]) === JSON.stringify(packEvents[n])) n += 1
+  return n
+}
+
+function hasOpenTurnAt(events, endExclusive) {
+  let open = false
+  for (let i = 0; i < endExclusive; i += 1) {
+    if (events[i]?.type === 'turn/start') open = true
+    else if (events[i]?.type === 'turn/end') open = false
+  }
+  return open
+}
+
+function collectMergeUnits(events, start, branch) {
+  const units = []
+  let current = null
+  let index = 0
+  for (let i = start; i < events.length; i += 1) {
+    const event = events[i]
+    if (event?.type === 'turn/start') {
+      current = { startTime: Number.isFinite(event.time) ? event.time : 0, events: [], branch, index: index++ }
+      continue
+    }
+    if (current) {
+      if (event?.type === 'turn/end') {
+        if (current.events.length > 0) units.push(current)
+        current = null
+        continue
+      }
+      if (MERGE_MESSAGE_TYPES.has(event?.type) && event?.surfaceOp === 'append') current.events.push(event)
+      continue
+    }
+    if (MERGE_MESSAGE_TYPES.has(event?.type) && event?.surfaceOp === 'append') {
+      units.push({ startTime: Number.isFinite(event.time) ? event.time : 0, events: [event], branch, index: index++ })
+    }
+  }
+  if (current && current.events.length > 0) units.push(current)
+  return units
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
+/**
+ * Validate the merged stream with the same lifecycle rules DSH applies when
+ * opening a V4 session. This catches turn gaps, step gaps, and unresolved
+ * tool calls before the plugin writes a single byte to disk.
+ */
+function validateMergedSessionEvents(events) {
+  if (!Array.isArray(events)) throw new Error('合并后的会话事件不是数组')
+  let turn = null
+  let step = null
+  let nextTurn = 1
+  let nextStep = 1
+  const tools = new Map()
+  const requireStep = (event, data) => {
+    if (turn === null || step === null || data?.turn !== turn || data?.step !== step) {
+      throw new Error(`合并后的 ${event.type} 不属于当前打开的轮次/步骤`)
+    }
+  }
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]
+    const data = event?.data
+    if (!event || typeof event !== 'object') throw new Error(`合并后的事件 ${i} 不是对象`)
+    if (event.seq !== i) throw new Error(`合并后的事件序号不连续：第 ${i} 条 seq=${String(event.seq)}`)
+    switch (event.type) {
+      case 'turn/start':
+        if (turn !== null || data?.turn !== nextTurn) throw new Error(`合并后的 turn/start 不是预期的轮次 ${nextTurn}`)
+        turn = nextTurn
+        nextStep = 1
+        tools.clear()
+        break
+      case 'turn/end':
+        if (turn === null || data?.turn !== turn || step !== null || tools.size > 0) {
+          throw new Error(`合并后的 turn/end 与打开的轮次不匹配（轮次 ${turn}）`)
+        }
+        turn = null
+        nextTurn += 1
+        break
+      case 'step/start':
+        if (turn === null || step !== null || data?.turn !== turn || data?.step !== nextStep) {
+          throw new Error(`合并后的 step/start 不是预期的步骤（轮次 ${turn}，步骤 ${nextStep}）`)
+        }
+        step = nextStep
+        break
+      case 'step/end':
+        requireStep(event, data)
+        if (tools.size > 0) throw new Error(`合并后的 step/end 留下未完成的工具调用：${[...tools.keys()][0]}`)
+        step = null
+        nextStep += 1
+        break
+      case 'assistant/message': {
+        requireStep(event, data)
+        const content = Array.isArray(data?.message?.content) ? data.message.content : []
+        for (const block of content) {
+          if (!block || block.type !== 'tool-call') continue
+          if (typeof block.id !== 'string' || block.id === '') throw new Error('合并后的助手消息包含没有 id 的工具调用')
+          if (tools.has(block.id)) throw new Error(`合并后的助手消息重复声明工具调用 ${block.id}`)
+          tools.set(block.id, { name: block.name, arguments: block.arguments, started: false })
+        }
+        break
+      }
+      case 'tool/call': {
+        requireStep(event, data)
+        const pending = tools.get(data?.callId)
+        if (!pending || pending.started || pending.name !== data?.name || pending.arguments !== data?.arguments) {
+          throw new Error(`合并后的 tool/call ${String(data?.callId)} 不匹配助手的工具声明`)
+        }
+        pending.started = true
+        break
+      }
+      case 'tool/result': {
+        if (event.surfaceOp !== 'append') {
+          if (turn === null) throw new Error('合并后的替换版 tool/result 不在打开的轮次内')
+          break
+        }
+        requireStep(event, data)
+        const callId = data?.message?.toolCallId
+        const pending = tools.get(callId)
+        if (!pending) throw new Error(`合并后的 tool/result ${String(callId)} 没有对应的工具声明`)
+        if (!pending.started) throw new Error(`合并后的 tool/result ${String(callId)} 没有先写入 tool/call`)
+        tools.delete(callId)
+        break
+      }
+      case 'session/title': {
+        const refs = Array.isArray(data?.messageSeqs) ? data.messageSeqs : []
+        const isUserTitle = data?.source?.kind === 'user'
+        if ((refs.length === 0) !== isUserTitle) throw new Error('合并后的会话标题来源与 messageSeqs 不匹配')
+        const seen = new Set()
+        for (const seq of refs) {
+          if (!Number.isInteger(seq) || seq < 0 || seq >= i || seen.has(seq)) throw new Error('合并后的会话标题引用了无效的消息序号')
+          const source = events[seq]
+          if (source?.type !== 'user/message' || source?.data?.source?.kind !== 'user') {
+            throw new Error('合并后的会话标题必须引用更早的用户消息')
+          }
+          seen.add(seq)
+        }
+        break
+      }
+      default:
+        break
+    }
+  }
+  if (turn !== null || step !== null || tools.size > 0) throw new Error('合并后的日志结束时仍有未关闭的轮次或步骤')
+  return true
+}
+
+/**
+ * Merge two diverged histories of the same session.
+ * Keeps the shared event prefix, then merges user/assistant/tool-result
+ * messages from both suffixes in turn-start time order. Every merged unit gets
+ * explicit, contiguous turn/start, step/start, step/end, tool/call and
+ * turn/end events: DSH does NOT reconstruct these relationships from the
+ * surface. Compaction/replacement events are intentionally omitted from the
+ * suffix so previously hidden raw history stays visible; the shared prefix is
+ * copied verbatim. The function validates its result before returning.
+ */
+function mergeSessionEvents(localEvents, packEvents) {
+  const prefix = eventPrefixLength(localEvents, packEvents)
+  if (hasOpenTurnAt(localEvents, prefix) || hasOpenTurnAt(packEvents, prefix)) {
+    throw new Error('会话历史在不完整轮次内分叉，暂不支持自动合并')
+  }
+  let maxTurn = 0
+  for (let i = 0; i < prefix; i += 1) {
+    if (localEvents[i]?.type === 'turn/start' && Number.isInteger(localEvents[i]?.data?.turn)) {
+      maxTurn = Math.max(maxTurn, localEvents[i].data.turn)
+    }
+  }
+  const units = []
+  const seen = new Set()
+  for (const unit of [...collectMergeUnits(localEvents, prefix, 0), ...collectMergeUnits(packEvents, prefix, 1)]) {
+    const signature = unit.events.map((event) => mergeMessageKey(event)).join('\n')
+    if (seen.has(signature)) continue
+    seen.add(signature)
+    units.push(unit)
+  }
+  units.sort((a, b) => a.startTime - b.startTime || a.branch - b.branch || a.index - b.index)
+
+  const merged = localEvents.slice(0, prefix).map((event) => cloneJson(event))
+  const branchSeqMaps = [new Map(), new Map()]
+  let nextTurn = maxTurn
+
+  function appendMergedUnit(unit) {
+    nextTurn += 1
+    const turn = nextTurn
+    const emit = (type, time, data) => { merged.push({ type, time, data }) }
+    const events = unit.events
+    const firstTime = Number.isFinite(unit.startTime) ? unit.startTime : (Number.isFinite(events[0]?.time) ? events[0].time : 0)
+    emit('turn/start', firstTime, { turn })
+    let stepOpen = false
+    let stepNo = 0
+    let nextStep = 1
+    let lastOldStep
+    let lastTime = firstTime
+    let pendingUsers = []
+
+    const remember = (original) => { branchSeqMaps[unit.branch].set(original.seq, merged.length - 1) }
+    const startStep = (time) => {
+      stepNo = nextStep
+      nextStep += 1
+      emit('step/start', time, { turn, step: stepNo })
+      stepOpen = true
+    }
+    const endStep = (time) => {
+      if (!stepOpen) return
+      emit('step/end', time, { turn, step: stepNo })
+      stepOpen = false
+    }
+    const pushUser = (original) => {
+      const copy = cloneJson(original)
+      copy.surfaceOp = 'append'
+      delete copy.sourceEventSeqs
+      if (copy.data && typeof copy.data === 'object') {
+        delete copy.data.turn
+        delete copy.data.step
+      }
+      merged.push(copy)
+      remember(original)
+    }
+    const pushAssistantOrResult = (original, step) => {
+      const copy = cloneJson(original)
+      copy.surfaceOp = 'append'
+      delete copy.sourceEventSeqs
+      if (copy.data && typeof copy.data === 'object') {
+        copy.data.turn = turn
+        copy.data.step = step
+      }
+      merged.push(copy)
+      remember(original)
+      if (original.type === 'assistant/message') {
+        const content = Array.isArray(copy.data?.message?.content) ? copy.data.message.content : []
+        for (const block of content) {
+          if (!block || block.type !== 'tool-call') continue
+          emit('tool/call', copy.time, { turn, step, callId: block.id, name: block.name, arguments: block.arguments })
+        }
+      }
+    }
+
+    for (const original of events) {
+      const time = Number.isFinite(original.time) ? original.time : lastTime
+      if (original.type === 'user/message') {
+        if (stepOpen) pushUser(original)
+        else pendingUsers.push(original)
+        lastTime = time
+        continue
+      }
+      const oldStep = Number.isInteger(original.data?.step) ? original.data.step : null
+      if (stepOpen && oldStep !== lastOldStep) endStep(time)
+      if (!stepOpen) {
+        const firstUserTime = pendingUsers.find((event) => Number.isFinite(event?.time))?.time
+        startStep(Number.isFinite(firstUserTime) ? firstUserTime : time)
+        for (const pending of pendingUsers) pushUser(pending)
+        pendingUsers = []
+      }
+      pushAssistantOrResult(original, stepNo)
+      lastOldStep = oldStep
+      lastTime = time
+    }
+    if (pendingUsers.length > 0) {
+      if (!stepOpen) {
+        const firstUserTime = pendingUsers.find((event) => Number.isFinite(event?.time))?.time
+        startStep(Number.isFinite(firstUserTime) ? firstUserTime : lastTime)
+      }
+      for (const pending of pendingUsers) {
+        pushUser(pending)
+        if (Number.isFinite(pending.time)) lastTime = pending.time
+      }
+      pendingUsers = []
+    }
+    if (!stepOpen) startStep(lastTime)
+    endStep(lastTime)
+    emit('turn/end', lastTime, { turn, reason: { kind: 'completed' } })
+  }
+
+  for (const unit of units) appendMergedUnit(unit)
+
+  let latestTitle
+  let latestTitleBranch = -1
+  for (const [events, branch] of [[localEvents, 0], [packEvents, 1]]) {
+    for (const event of events) {
+      if (event?.type !== 'session/title' || typeof event?.data?.title !== 'string') continue
+      if (!latestTitle || (event.time ?? 0) >= (latestTitle.time ?? 0)) {
+        latestTitle = event
+        latestTitleBranch = branch
+      }
+    }
+  }
+  if (latestTitle) {
+    const copy = cloneJson(latestTitle)
+    delete copy.surfaceOp
+    delete copy.sourceEventSeqs
+    const map = branchSeqMaps[latestTitleBranch]
+    const oldRefs = Array.isArray(copy.data?.messageSeqs) ? copy.data.messageSeqs : []
+    let mapped = []
+    let refsOk = true
+    for (const oldSeq of oldRefs) {
+      let newSeq
+      if (Number.isInteger(oldSeq) && oldSeq >= 0 && oldSeq < prefix) newSeq = oldSeq
+      else newSeq = map.get(oldSeq)
+      if (!Number.isInteger(newSeq) || newSeq < 0 || newSeq >= merged.length) { refsOk = false; break }
+      mapped.push(newSeq)
+    }
+    const unique = new Set(mapped)
+    if (!refsOk || unique.size !== mapped.length || mapped.some((seq) => merged[seq]?.type !== 'user/message' || merged[seq]?.data?.source?.kind !== 'user')) {
+      mapped = []
+      if (copy.data && typeof copy.data === 'object') copy.data.source = { kind: 'user' }
+    }
+    if (copy.data && typeof copy.data === 'object') copy.data.messageSeqs = mapped
+    const isUserTitle = copy.data?.source?.kind === 'user'
+    if ((mapped.length === 0) !== isUserTitle) {
+      if (copy.data && typeof copy.data === 'object') {
+        copy.data.messageSeqs = []
+        copy.data.source = { kind: 'user' }
+      }
+    }
+    merged.push(copy)
+  }
+  for (let i = 0; i < merged.length; i += 1) merged[i].seq = i
+  validateMergedSessionEvents(merged)
+  return merged
+}
+
 /**
  * Current on-disk header line (DSH format v4). Only these fields belong in the
  * physical header; `type` is on-disk-only and `delegationDepth` is required
@@ -239,16 +607,80 @@ function encodeStoredLog(path, header, events) {
 }
 
 /**
+ * Run DSH's own strict current-format restore when the host bundles it.
+ * This is the same validation the app performs when opening a V4 session, so
+ * a merge that passes here will not fail with "stored log is corrupt" on open.
+ * Outside the desktop host (unit tests / Node) this is skipped.
+ */
+async function validateMergedWithDshIfAvailable(header, events) {
+  let catalog
+  try {
+    const resources = process.resourcesPath
+    if (typeof resources !== 'string' || resources === '') return false
+    const modulePath = join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-format-catalog', 'lib', 'index.js')
+    const loaded = await import(pathToFileURL(modulePath).href)
+    catalog = loaded.sessionFormatCatalog
+    if (!catalog || typeof catalog.createRestore !== 'function') return false
+  } catch {
+    return false
+  }
+  const restore = catalog.createRestore(physicalHeader(header, header?.cwd), { recovery: 'strict', validation: 'current' })
+  for (const event of events) restore.decodeRow(event)
+  restore.finish()
+  return true
+}
+
+/**
  * Refresh projections after a session log is imported or replaced.
  * DSH 0.2.x had SessionProjectionCache.coldSnapshot(); 0.3.0 removed it.
- * Its cache is derived data, so drop the stale row through the same table
- * invalidation dsh-session-manager uses; the next cold read refolds from the log.
+ * On 0.3.0 write the small set of rows the sidebar reads (title, list
+ * metadata, turn boundary) so the session never appears as 「未命名」 until it
+ * is opened. Missing keys are cold-folded from the log by DSH. Older caches
+ * fall back to deleting the stale row through the same table invalidation
+ * dsh-session-manager uses.
  */
+function buildMinimalProjectionRows(events) {
+  const lastSeq = events.length - 1
+  if (lastSeq < 0) return {}
+  const rows = {}
+  let title
+  let meta = { blank: true, lastPromptAt: null }
+  let boundary = { openTurnStartSeq: null, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 0 }
+  for (const event of events) {
+    const data = event?.data
+    if (event?.type === 'session/title' && typeof data?.title === 'string') title = data.title
+    if (event?.type === 'turn/start') {
+      meta.blank = false
+      boundary = { ...boundary, openTurnStartSeq: event.seq, lastTurn: data?.turn }
+    } else if (event?.type === 'turn/end') boundary = { ...boundary, openTurnStartSeq: null }
+    else if (event?.type === 'step/start') boundary = { ...boundary, lastStepStartSeq: event.seq, lastStepBoundary: { kind: 'start', seq: event.seq } }
+    else if (event?.type === 'step/end') boundary = { ...boundary, lastStepBoundary: { kind: 'end', seq: event.seq } }
+    if (event?.type === 'user/message' && data?.source?.kind === 'user') meta.lastPromptAt = event.time
+  }
+  if (title !== undefined) rows.title = { ver: 1, seq: lastSeq, val: title }
+  rows.sessionListMetadata = { ver: 1, seq: lastSeq, val: meta }
+  rows.turnBoundary = { ver: 2, seq: lastSeq, val: boundary }
+  return rows
+}
+
 async function refreshProjectionCache(ctx, sessionId, header, inheritedEventCount, events) {
   const cache = ctx.get('sessionProjectionCache')
   if (!cache) return false
   if (typeof cache.coldSnapshot === 'function') {
     try { await Promise.resolve(cache.coldSnapshot(header, inheritedEventCount, events)); return true } catch { /* try table invalidation */ }
+  }
+  if (typeof cache.put === 'function' && header && Number.isSafeInteger(header.version)) {
+    try {
+      const identity = {
+        formatVersion: header.version,
+        createdAt: header.createdAt,
+        ...(header.cwd === undefined ? {} : { cwd: header.cwd }),
+        isSeeded: Boolean(header.isSeeded),
+        inheritedEventCount: Number.isSafeInteger(inheritedEventCount) ? inheritedEventCount : 0,
+      }
+      await Promise.resolve(cache.put(sessionId, identity, buildMinimalProjectionRows(events)))
+      return true
+    } catch { /* fall through to deleting the stale row */ }
   }
   try {
     const table = typeof cache.requireTable === 'function' ? cache.requireTable() : cache.table
@@ -260,11 +692,15 @@ async function refreshProjectionCache(ctx, sessionId, header, inheritedEventCoun
   return false
 }
 
-async function verifyStored(ctx, persistence, sessionId, expectedCount) {
+async function verifyStored(ctx, persistence, sessionId, expectedCount, options = {}) {
   try {
     const { events } = await readStoredLog(ctx, persistence, sessionId)
     if (events.length !== expectedCount) return false
     assertContiguous(events)
+    if (options.validateMerged) {
+      validateMergedSessionEvents(events)
+      if (options.header) await validateMergedWithDshIfAvailable(options.header, events)
+    }
     return true
   } catch { return false }
 }
@@ -338,7 +774,37 @@ async function collectPackSessions(ctx, ws) {
   return { ids: ordered, missing: rootIds.filter((id) => !known.has(id) && !seen.has(id)) }
 }
 
-async function uploadWorkspace(ctx, sessionId) {
+async function planUploadWorkspace(ctx, sessionId) {
+  const cfg = await loadConfig()
+  const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
+  if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
+  const ws = await resolveWorkspace(ctx, sessionId)
+  const persistence = ctx.get('sessionPersistence')
+  if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
+  const { ids } = await collectPackSessions(ctx, ws)
+  const rootSet = new Set(Array.isArray(ws.sessionIds) ? ws.sessionIds : [])
+  const items = []
+  for (const id of ids) {
+    let st
+    try {
+      assertSessionId(id)
+      st = await localStat(persistence, id)
+    } catch { st = undefined }
+    if (!st || !st.header) continue
+    items.push({
+      id,
+      title: cachedTitleForHeader(ctx, st.header) ?? null,
+      createdAt: Number.isFinite(st.header.createdAt) ? st.header.createdAt : null,
+      root: rootSet.has(id),
+      origin: typeof st.header.origin === 'string' ? st.header.origin : null,
+      parentSession: typeof st.header.parentSession === 'string' ? st.header.parentSession : null,
+      isSubagent: st.header.origin === 'subagent',
+    })
+  }
+  return { ok: true, folder, workspace: { title: ws.title, path: ws.path }, items }
+}
+
+async function uploadWorkspace(ctx, sessionId, sessionIds) {
   const cfg = await loadConfig()
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
@@ -348,16 +814,24 @@ async function uploadWorkspace(ctx, sessionId) {
 
   const { ids } = await collectPackSessions(ctx, ws)
   const rootSet = new Set(Array.isArray(ws.sessionIds) ? ws.sessionIds : [])
-  if (ids.length === 0) return { ok: false, code: 'no-sessions', message: '当前工作区没有可打包的会话' }
+  let chosenIds = ids
+  if (Array.isArray(sessionIds)) {
+    const wanted = new Set(sessionIds.filter((id) => typeof id === 'string'))
+    chosenIds = ids.filter((id) => wanted.has(id))
+    if (chosenIds.length === 0) return { ok: false, code: 'no-selection', message: '未选择可上传的会话' }
+  }
+  if (chosenIds.length === 0) return { ok: false, code: 'no-sessions', message: '当前工作区没有可打包的会话' }
 
   const entries = []
   const sessions = []
-  for (const id of ids) {
+  const allEvents = []
+  for (const id of chosenIds) {
     try { assertSessionId(id) } catch (e) { return { ok: false, code: 'bad-id', message: messageOf(e) } }
     const st = await localStat(persistence, id)
     if (!st || !st.header) continue
     const { events, inheritedEventCount } = await readStoredLog(ctx, persistence, id)
     assertContiguous(events)
+    allEvents.push(events)
     const canonical = canonicalLog(st.header, events)
     const title = titleOf(events)
     sessions.push({
@@ -376,6 +850,17 @@ async function uploadWorkspace(ctx, sessionId) {
   }
   if (sessions.length === 0) return { ok: false, code: 'no-sessions', message: '当前工作区没有可打包的会话' }
 
+  let attachmentPack
+  try {
+    attachmentPack = await collectAttachmentsForPack(allEvents, attachmentsRoot(ctx))
+  } catch (error) {
+    return { ok: false, code: 'attachment-read-failed', message: `读取本地附件失败: ${messageOf(error)}` }
+  }
+  for (const entry of attachmentPack.zipEntries) entries.push(entry)
+  if (entries.length + 1 > MAX_ZIP_ENTRIES) {
+    return { ok: false, code: 'too-many-entries', message: `会话与附件条目共 ${entries.length + 1} 个，超过同步包 ${MAX_ZIP_ENTRIES} 个条目的上限` }
+  }
+
   const manifest = {
     format: FORMAT,
     version: FORMAT_VERSION,
@@ -386,6 +871,7 @@ async function uploadWorkspace(ctx, sessionId) {
       title: typeof ws.title === 'string' ? ws.title : basename(String(ws.path || 'workspace')),
     },
     sessions,
+    attachments: attachmentPack.attachments,
   }
   entries.unshift({ name: 'dsh-sync.json', data: JSON.stringify(manifest, null, 2) })
   const zip = createZip(entries)
@@ -406,7 +892,7 @@ async function uploadWorkspace(ctx, sessionId) {
       const raw = existing.get('dsh-sync.json')
       existingManifest = raw ? JSON.parse(raw.toString('utf8')) : undefined
     } catch { existingManifest = undefined }
-    if (!existingManifest || existingManifest.format !== FORMAT || existingManifest.version !== FORMAT_VERSION) {
+    if (!existingManifest || existingManifest.format !== FORMAT || !isSupportedFormatVersion(existingManifest.version)) {
       return { ok: false, code: 'existing-unreadable', message: `同步文件夹里的 ${fileName} 不是本插件的包，未覆盖` }
     }
     if (!workspaceMatches(existingManifest.workspace, ws)) {
@@ -453,6 +939,9 @@ async function uploadWorkspace(ctx, sessionId) {
     replaced,
     removedOld,
     sessionCount: sessions.length,
+    attachmentCount: attachmentPack.attachments.length,
+    attachmentBytes: attachmentPack.totalBytes,
+    missingAttachmentCount: attachmentPack.missing.length,
     bytes: zip.length,
     folder,
     workspace: { title: manifest.workspace.title, path: manifest.workspace.path },
@@ -514,39 +1003,84 @@ async function writeAtomic(path, bytes) {
   }
 }
 
-async function applyPack(ctx, ws, parsed) {
+function attachmentsForSessions(packAttachments, parsed) {
+  if (packAttachments.length === 0 || parsed.length === 0) return []
+  const refs = collectAttachmentRefs(parsed.map((item) => item.events))
+  const wanted = new Set([...refs.values()].map((ref) => ref.sha))
+  return packAttachments.filter((item) => wanted.has(item.hex))
+}
+
+async function describeSyncAction(ctx, persistence, item) {
+  try {
+    const id = item.header.id
+    const localInfo = await localStat(persistence, id)
+    if (!localInfo || !localInfo.header) return { action: 'create' }
+    const local = await readStoredLog(ctx, persistence, id)
+    const localEvents = local.events
+    const packEvents = item.events
+    const common = eventPrefixLength(localEvents, packEvents)
+    if (common === packEvents.length) return { action: 'identical', localInfo }
+    if (common === localEvents.length) {
+      if (local.live !== undefined) return { action: 'skip-live', localInfo }
+      if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }
+      if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) return { action: 'skip-format', localInfo }
+      return { action: 'overwrite', localInfo }
+    }
+
+    // Diverged event streams: first check whether one side's conversation
+    // history is already a superset of the other (normal after a merge).
+    const localKeys = mergeMessageKeys(localEvents)
+    const packKeys = mergeMessageKeys(packEvents)
+    const packContained = [...packKeys].every((key) => localKeys.has(key))
+    if (packContained) return { action: 'identical', localInfo }
+    const localContained = [...localKeys].every((key) => packKeys.has(key))
+    if (localContained) {
+      if (local.live !== undefined) return { action: 'skip-live', localInfo }
+      if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }
+      if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) return { action: 'skip-format', localInfo }
+      return { action: 'overwrite', localInfo }
+    }
+
+    if (local.live !== undefined) return { action: 'skip-live', localInfo }
+    if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }
+    if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) return { action: 'skip-format', localInfo }
+    if (localInfo.header.isSeeded === true || item.header.isSeeded === true || local.inheritedEventCount > 0 || item.inheritedEventCount > 0) {
+      return { action: 'failed', message: 'fork/seed 会话暂不支持历史合并', localInfo }
+    }
+    // Fail fast during preflight if the two histories cannot be merged safely.
+    mergeSessionEvents(localEvents, packEvents)
+    return { action: 'merge', localInfo }
+  } catch (error) {
+    return { action: 'failed', message: messageOf(error) }
+  }
+}
+
+async function applyPack(ctx, ws, parsed, packAttachments = []) {
   const persistence = ctx.get('sessionPersistence')
   const sessions = ctx.get('sessions')
-  const result = { imported: [], overwritten: [], identical: [], failures: [], changed: false }
+  const result = { imported: [], overwritten: [], merged: [], identical: [], failures: [], changed: false }
+  result.attachmentCount = packAttachments.length
+  result.attachmentsImported = 0
+  result.attachmentsExisting = 0
+
+  // Attachments are immutable and content-addressed. Import them before any
+  // session write so a newly enabled session never references a missing object.
+  if (packAttachments.length > 0) {
+    const attachmentOutcome = await importPackAttachments(packAttachments, attachmentsRoot(ctx))
+    result.attachmentsImported = attachmentOutcome.imported
+    result.attachmentsExisting = attachmentOutcome.existing
+    for (const failure of attachmentOutcome.failures) {
+      result.failures.push({ id: failure.attachmentId, reason: `附件（${failure.kind}）: ${failure.message}` })
+    }
+    if (attachmentOutcome.imported > 0) result.changed = true
+    if (attachmentOutcome.failures.length > 0) return result
+  }
 
   // Preflight: compare timestamps and pick an action for every session.
   const plan = []
   for (const item of parsed) {
-    const id = item.header.id
-    let action
-    let localInfo
-    try {
-      localInfo = await localStat(persistence, id)
-      if (!localInfo || !localInfo.header) {
-        action = 'create'
-      } else {
-        const local = await readStoredLog(ctx, persistence, id)
-        const localUpdated = updatedAtOf(local.events, localInfo.header)
-        if (item.updatedAt === localUpdated) action = 'identical'
-        else if (item.updatedAt > localUpdated) {
-          if (local.live !== undefined) action = 'skip-live'
-          else if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') action = 'skip-format'
-          else if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) action = 'skip-format'
-          else action = 'overwrite'
-        } else {
-          action = 'newid'
-        }
-      }
-    } catch (error) {
-      plan.push({ ...item, action: 'failed', message: messageOf(error) })
-      continue
-    }
-    plan.push({ ...item, action, localInfo })
+    const pre = await describeSyncAction(ctx, persistence, item)
+    plan.push({ ...item, ...pre })
   }
 
   // Assign new ids for sessions that must be copies (local is newer).
@@ -567,10 +1101,38 @@ async function applyPack(ctx, ws, parsed) {
     const oldId = item.header.id
     if (item.action === 'identical') { result.identical.push(oldId); continue }
     if (item.action === 'failed') { result.failures.push({ id: oldId, reason: item.message ?? '预检失败' }); continue }
-    if (item.action === 'skip-live') { result.failures.push({ id: oldId, reason: '会话当前打开/运行中，未覆盖（切到别的会话后再同步）' }); continue }
+    if (item.action === 'skip-live') { result.failures.push({ id: oldId, reason: '会话当前打开/运行中，未修改（切到别的会话后再同步）' }); continue }
     if (item.action === 'skip-format') { result.failures.push({ id: oldId, reason: '会话格式需要迁移，未覆盖' }); continue }
 
     try {
+      if (item.action === 'merge') {
+        if (sessions?.get?.(oldId) !== undefined) {
+          result.failures.push({ id: oldId, reason: '会话当前打开/运行中，未合并（切到别的会话后再同步）' })
+          continue
+        }
+        const st = await localStat(persistence, oldId)
+        const path = st?.location?.path
+        if (typeof path !== 'string' || path === '') throw new Error('会话没有可合并的日志文件')
+        const local = await readStoredLog(ctx, persistence, oldId)
+        const mergedEvents = mergeSessionEvents(local.events, item.events)
+        if (mergedEvents.length > MAX_EVENTS) throw new Error('合并后的会话事件数超过上限')
+        const physicalValidationHeader = physicalHeader(st.header, ws.path)
+        await validateMergedWithDshIfAvailable(physicalValidationHeader, mergedEvents)
+        const newHeader = { ...logicalHeader(physicalValidationHeader), cwd: ws.path }
+        const bytes = encodeStoredLog(path, newHeader, mergedEvents)
+        const backup = await backupArtifact(path, oldId)
+        await writeAtomic(path, bytes)
+        const ok = await verifyStored(ctx, persistence, oldId, mergedEvents.length, { header: physicalValidationHeader, validateMerged: true })
+        if (!ok) {
+          await copyFile(backup, path)
+          throw new Error('合并后回读校验失败，已恢复原文件')
+        }
+        await refreshProjectionCache(ctx, oldId, newHeader, local.inheritedEventCount ?? 0, mergedEvents)
+        result.merged.push({ id: oldId, backup, eventCount: mergedEvents.length })
+        result.changed = true
+        continue
+      }
+
       if (item.action === 'overwrite') {
         if (sessions?.get?.(oldId) !== undefined) {
           result.failures.push({ id: oldId, reason: '会话当前打开/运行中，未覆盖（切到别的会话后再同步）' })
@@ -625,7 +1187,7 @@ async function applyPack(ctx, ws, parsed) {
   return result
 }
 
-async function syncWorkspace(ctx, sessionId) {
+async function planSyncWorkspace(ctx, sessionId) {
   const cfg = await loadConfig()
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
@@ -633,6 +1195,123 @@ async function syncWorkspace(ctx, sessionId) {
   const persistence = ctx.get('sessionPersistence')
   if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
   const deviceId = await ensureDeviceId()
+
+  let files
+  try { files = (await readdir(folder)).filter((f) => /\.zip$/i.test(f)).sort() } catch (error) {
+    return { ok: false, code: 'read-folder-failed', message: `读取同步文件夹失败: ${messageOf(error)}` }
+  }
+
+  const items = []
+  const skippedPackages = []
+  for (const file of files) {
+    const filePath = join(folder, file)
+    let entries
+    try { entries = readZip(await readFile(filePath)) } catch (error) {
+      skippedPackages.push({ file, reason: 'zip-error', message: messageOf(error) })
+      continue
+    }
+    let manifest
+    try {
+      const raw = entries.get('dsh-sync.json')
+      if (!raw) throw new Error('缺少 dsh-sync.json')
+      manifest = JSON.parse(raw.toString('utf8'))
+    } catch (error) {
+      skippedPackages.push({ file, reason: 'bad-manifest', message: messageOf(error) })
+      continue
+    }
+    if (manifest?.format !== FORMAT || !isSupportedFormatVersion(manifest.version) || !Array.isArray(manifest.sessions)) {
+      skippedPackages.push({ file, reason: 'bad-manifest', message: '压缩包格式或版本不支持' })
+      continue
+    }
+    if (manifest?.source?.deviceId === deviceId) {
+      skippedPackages.push({ file, reason: 'own-upload', message: '本机上传的包，跳过' })
+      continue
+    }
+    if (!workspaceMatches(manifest.workspace, ws)) {
+      skippedPackages.push({
+        file,
+        reason: 'other-workspace',
+        message: `不是当前工作区的包（包内工作区: ${manifest.workspace?.title ?? '?'}）`,
+      })
+      continue
+    }
+
+    try {
+      validatePackAttachments(manifest.version, manifest.attachments, entries)
+    } catch (error) {
+      skippedPackages.push({ file, reason: 'bad-attachments', message: messageOf(error) })
+      continue
+    }
+
+    const parsed = []
+    let fatal
+    for (const meta of manifest.sessions) {
+      try {
+        const id = assertSessionId(meta?.id)
+        const raw = entries.get(`sessions/${id}.jsonl`)
+        if (!raw) throw new Error('缺少会话文件')
+        if (sha256(raw) !== meta.sha256) throw new Error('sha256 校验失败')
+        const { header, events } = parseCanonical(raw)
+        if (header.id !== id) throw new Error('header.id 与清单不一致')
+        assertContiguous(events)
+        if (events.length !== meta.eventCount) throw new Error('事件数与清单不一致')
+        const inherited = Number.isSafeInteger(meta.inheritedEventCount) ? meta.inheritedEventCount : 0
+        if (inherited < 0 || inherited > events.length) throw new Error('inheritedEventCount 超出范围')
+        parsed.push({ meta, header, events, inheritedEventCount: inherited, updatedAt: updatedAtOf(events, header) })
+      } catch (error) {
+        fatal = `${String(meta?.id ?? '?')}: ${messageOf(error)}`
+        break
+      }
+    }
+    if (fatal !== undefined) {
+      skippedPackages.push({ file, reason: 'bad-pack', message: fatal })
+      continue
+    }
+
+    for (const item of parsed) {
+      const pre = await describeSyncAction(ctx, persistence, item)
+      items.push({
+        file,
+        id: item.header.id,
+        title: titleOf(item.events) ?? null,
+        createdAt: Number.isFinite(item.header.createdAt) ? item.header.createdAt : null,
+        updatedAt: item.updatedAt,
+        eventCount: item.events.length,
+        origin: typeof item.header.origin === 'string' ? item.header.origin : null,
+        parentSession: typeof item.header.parentSession === 'string' ? item.header.parentSession : null,
+        root: item.meta?.root === true,
+        action: pre.action,
+        selectable: ['create', 'overwrite', 'merge', 'newid', 'identical'].includes(pre.action),
+        ...(typeof pre.message === 'string' ? { message: pre.message } : {}),
+        sourceHostname: typeof manifest?.source?.hostname === 'string' ? manifest.source.hostname : null,
+      })
+    }
+  }
+  return { ok: true, folder, workspace: { title: ws.title, path: ws.path }, items, skippedPackages }
+}
+
+async function syncWorkspace(ctx, sessionId, selection) {
+  const cfg = await loadConfig()
+  const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
+  if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
+  const ws = await resolveWorkspace(ctx, sessionId)
+  const persistence = ctx.get('sessionPersistence')
+  if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
+  const deviceId = await ensureDeviceId()
+  const hasSelection = Array.isArray(selection)
+  const selectedByFile = new Map()
+  if (hasSelection) {
+    for (const pair of selection) {
+      if (!pair || typeof pair.file !== 'string' || typeof pair.id !== 'string') continue
+      let set = selectedByFile.get(pair.file)
+      if (!set) {
+        set = new Set()
+        selectedByFile.set(pair.file, set)
+      }
+      set.add(pair.id)
+    }
+    if (selectedByFile.size === 0) return { ok: false, code: 'no-selection', message: '未选择要同步的会话' }
+  }
 
   let files
   try { files = (await readdir(folder)).filter((f) => /\.zip$/i.test(f)).sort() } catch (error) {
@@ -665,7 +1344,7 @@ async function syncWorkspace(ctx, sessionId) {
       report.skippedPackages.push({ file, reason: 'bad-manifest', message: messageOf(error) })
       continue
     }
-    if (manifest?.format !== FORMAT || manifest?.version !== FORMAT_VERSION || !Array.isArray(manifest.sessions)) {
+    if (manifest?.format !== FORMAT || !isSupportedFormatVersion(manifest.version) || !Array.isArray(manifest.sessions)) {
       report.skippedPackages.push({ file, reason: 'bad-manifest', message: '压缩包格式或版本不支持' })
       continue
     }
@@ -679,6 +1358,15 @@ async function syncWorkspace(ctx, sessionId) {
         reason: 'other-workspace',
         message: `不是当前工作区的包（包内工作区: ${manifest.workspace?.title ?? '?'}）`,
       })
+      continue
+    }
+
+    // Validate every attachment and session in the pack before writing anything.
+    let packAttachments
+    try {
+      packAttachments = validatePackAttachments(manifest.version, manifest.attachments, entries)
+    } catch (error) {
+      report.skippedPackages.push({ file, reason: 'bad-attachments', message: messageOf(error) })
       continue
     }
 
@@ -708,11 +1396,23 @@ async function syncWorkspace(ctx, sessionId) {
       continue
     }
 
-    const outcome = await applyPack(ctx, ws, parsed)
+    const fileSelection = hasSelection ? selectedByFile.get(file) : undefined
+    if (hasSelection && (!fileSelection || fileSelection.size === 0)) continue
+    const selectedParsed = hasSelection ? parsed.filter((item) => fileSelection.has(item.header.id)) : parsed
+    if (selectedParsed.length === 0) continue
+    const selectedIds = new Set(selectedParsed.map((item) => item.header.id))
+    const selectedAttachments = hasSelection ? attachmentsForSessions(packAttachments, selectedParsed) : packAttachments
+    const outcome = await applyPack(ctx, ws, selectedParsed, selectedAttachments)
     const entry = { file, ...outcome, deleted: false }
+    if (hasSelection) {
+      entry.selectedCount = selectedParsed.length
+      entry.unselectedCount = parsed.length - selectedParsed.length
+    }
     report.processed.push(entry)
     if (outcome.changed) report.reload = true
-    const clean = outcome.failures.length === 0 && outcome.imported.length + outcome.overwritten.length + outcome.identical.length > 0
+    const allSelected = !hasSelection || parsed.every((item) => selectedIds.has(item.header.id))
+    const handled = outcome.imported.length + outcome.overwritten.length + outcome.merged.length + outcome.identical.length
+    const clean = allSelected && outcome.failures.length === 0 && handled > 0
     if (clean) {
       try {
         await unlink(filePath)
@@ -796,6 +1496,16 @@ export function apply(ctx) {
         })
       }
 
+      if (req.method === 'GET' && path === `${ROUTE}/plan`) {
+        const op = url.searchParams.get('op') ?? ''
+        const sessionId = url.searchParams.get('sessionId') ?? ''
+        if (op !== 'upload' && op !== 'sync') {
+          return sendJson(res, 400, { ok: false, code: 'bad-op', message: 'op 必须是 upload 或 sync' })
+        }
+        const result = op === 'upload' ? await planUploadWorkspace(ctx, sessionId) : await planSyncWorkspace(ctx, sessionId)
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
+
       if (req.method === 'POST' && path === `${ROUTE}/config`) {
         const body = await readJson(req)
         const folderRaw = typeof body.folder === 'string' ? body.folder.trim() : ''
@@ -817,13 +1527,23 @@ export function apply(ctx) {
 
       if (req.method === 'POST' && path === `${ROUTE}/upload`) {
         const body = await readJson(req)
-        const result = await uploadWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '')
+        const sessionIds = Array.isArray(body.sessionIds) ? body.sessionIds.filter((id) => typeof id === 'string') : undefined
+        const result = await uploadWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '', sessionIds)
         return sendJson(res, result.ok ? 200 : 400, result)
       }
 
       if (req.method === 'POST' && path === `${ROUTE}/sync`) {
         const body = await readJson(req)
-        const result = await syncWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '')
+        let selection
+        if (body.selection !== undefined) {
+          if (!Array.isArray(body.selection)) {
+            return sendJson(res, 400, { ok: false, code: 'bad-selection', message: 'selection 必须是数组' })
+          }
+          selection = body.selection
+            .filter((pair) => pair && typeof pair.file === 'string' && typeof pair.id === 'string')
+            .map((pair) => ({ file: pair.file, id: pair.id }))
+        }
+        const result = await syncWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '', selection)
         return sendJson(res, 200, result)
       }
 
@@ -837,3 +1557,6 @@ export function apply(ctx) {
   const dispose = ctx.webServer.register({ kind: 'prefix', path: ROUTE, auth: 'required', handler })
   ctx.effect(() => dispose, 'dsh-sync-folder: http')
 }
+
+// Exported for host-side integration tests; the Cordis entry point remains apply().
+export { uploadWorkspace, syncWorkspace, planUploadWorkspace, planSyncWorkspace, mergeSessionEvents, validateMergedSessionEvents }

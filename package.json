@@ -1,7 +1,7 @@
 {
   "name": "dsh-sync-folder",
-  "version": "0.3.0",
-  "description": "Pack a workspace's DSH sessions into one ZIP in a local sync folder and import packs from other computers, overwriting or creating sessions by event time.",
+  "version": "0.6.1",
+  "description": "Pack a workspace's DSH sessions and their referenced image/file attachments into one ZIP in a local sync folder and import packs from other computers, merging diverged histories into the same session with validated lifecycle events.",
   "type": "module",
   "license": "MIT",
   "author": "Steven-Cn-w",
