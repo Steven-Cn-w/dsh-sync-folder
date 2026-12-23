@@ -25,6 +25,10 @@ import { zstdCompressSync, constants as zc } from 'node:zlib'
 import { pathToFileURL } from 'node:url'
 import { createZip, readZip, MAX_ENTRIES as MAX_ZIP_ENTRIES } from './lib/zip.js'
 import { collectAttachmentsForPack, validatePackAttachments, importPackAttachments, collectAttachmentRefs } from './lib/attachments.js'
+import {
+  collectDeliverablesForPack, validatePackDeliverables, deliverablesForSessions,
+  importPackDeliverables, deliverablePathRewrites, rewriteDeliverablePaths,
+} from './lib/deliverables.js'
 
 export const name = 'dsh-sync-folder'
 export const inject = ['webServer']
@@ -953,7 +957,7 @@ async function planUploadWorkspace(ctx, sessionId) {
   return { ok: true, folder, workspace: { title: ws.title, path: ws.path }, items }
 }
 
-async function uploadWorkspace(ctx, sessionId, sessionIds) {
+async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables = false) {
   const cfg = await loadConfig()
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
@@ -974,6 +978,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds) {
   const entries = []
   const sessions = []
   const allEvents = []
+  const deliverableSessions = []
   for (const id of chosenIds) {
     try { assertSessionId(id) } catch (e) { return { ok: false, code: 'bad-id', message: messageOf(e) } }
     const st = await localStat(persistence, id)
@@ -981,6 +986,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds) {
     const { events, inheritedEventCount } = await readStoredLog(ctx, persistence, id)
     assertContiguous(events)
     allEvents.push(events)
+    deliverableSessions.push({ sessionId: id, events })
     const canonical = canonicalLog(st.header, events)
     const title = titleOf(events)
     sessions.push({
@@ -1006,8 +1012,18 @@ async function uploadWorkspace(ctx, sessionId, sessionIds) {
     return { ok: false, code: 'attachment-read-failed', message: `读取本地附件失败: ${messageOf(error)}` }
   }
   for (const entry of attachmentPack.zipEntries) entries.push(entry)
+
+  let deliverablePack = { deliverables: [], zipEntries: [], totalBytes: 0, missing: [] }
+  if (includeDeliverables === true) {
+    try {
+      deliverablePack = await collectDeliverablesForPack(deliverableSessions, ws.path)
+    } catch (error) {
+      return { ok: false, code: 'deliverable-read-failed', message: `读取本地成果文件失败: ${messageOf(error)}` }
+    }
+    for (const entry of deliverablePack.zipEntries) entries.push(entry)
+  }
   if (entries.length + 1 > MAX_ZIP_ENTRIES) {
-    return { ok: false, code: 'too-many-entries', message: `会话与附件条目共 ${entries.length + 1} 个，超过同步包 ${MAX_ZIP_ENTRIES} 个条目的上限` }
+    return { ok: false, code: 'too-many-entries', message: `会话、附件与成果文件条目共 ${entries.length + 1} 个，超过同步包 ${MAX_ZIP_ENTRIES} 个条目的上限` }
   }
 
   const manifest = {
@@ -1021,6 +1037,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds) {
     },
     sessions,
     attachments: attachmentPack.attachments,
+    deliverables: deliverablePack.deliverables,
   }
   entries.unshift({ name: 'dsh-sync.json', data: JSON.stringify(manifest, null, 2) })
   const zip = createZip(entries)
@@ -1091,6 +1108,10 @@ async function uploadWorkspace(ctx, sessionId, sessionIds) {
     attachmentCount: attachmentPack.attachments.length,
     attachmentBytes: attachmentPack.totalBytes,
     missingAttachmentCount: attachmentPack.missing.length,
+    deliverablesRequested: includeDeliverables === true,
+    deliverableCount: deliverablePack.deliverables.length,
+    deliverableBytes: deliverablePack.totalBytes,
+    missingDeliverableCount: deliverablePack.missing.length,
     bytes: zip.length,
     folder,
     workspace: { title: manifest.workspace.title, path: manifest.workspace.path },
@@ -1207,13 +1228,18 @@ async function describeSyncAction(ctx, persistence, item) {
   }
 }
 
-async function applyPack(ctx, ws, parsed, packAttachments = []) {
+async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables = []) {
   const persistence = ctx.get('sessionPersistence')
   const sessions = ctx.get('sessions')
   const result = { imported: [], overwritten: [], merged: [], identical: [], failures: [], changed: false }
   result.attachmentCount = packAttachments.length
   result.attachmentsImported = 0
   result.attachmentsExisting = 0
+  result.deliverableCount = packDeliverables.length
+  result.deliverablesImported = 0
+  result.deliverablesOverwritten = 0
+  result.deliverablesExisting = 0
+  result.deliverableBackups = []
 
   // Attachments are immutable and content-addressed. Import them before any
   // session write so a newly enabled session never references a missing object.
@@ -1226,6 +1252,21 @@ async function applyPack(ctx, ws, parsed, packAttachments = []) {
     }
     if (attachmentOutcome.imported > 0) result.changed = true
     if (attachmentOutcome.failures.length > 0) return result
+  }
+
+  // Deliverables are workspace files explicitly presented by the selected
+  // sessions. Import them before the session loop so path rewrites can point
+  // at files that already exist locally.
+  if (packDeliverables.length > 0) {
+    const deliverableOutcome = await importPackDeliverables(packDeliverables, ws.path, backupsDir())
+    result.deliverablesImported = deliverableOutcome.imported
+    result.deliverablesOverwritten = deliverableOutcome.overwritten
+    result.deliverablesExisting = deliverableOutcome.existing
+    result.deliverableBackups = deliverableOutcome.backups
+    for (const failure of deliverableOutcome.failures) {
+      result.failures.push({ id: failure.path, reason: `成果文件（${failure.sessionId}）: ${failure.reason}` })
+    }
+    if (deliverableOutcome.imported + deliverableOutcome.overwritten > 0) result.changed = true
   }
 
   // Preflight: compare timestamps and pick an action for every session.
@@ -1251,7 +1292,37 @@ async function applyPack(ctx, ws, parsed, packAttachments = []) {
 
   for (const item of plan) {
     const oldId = item.header.id
-    if (item.action === 'identical') { result.identical.push(oldId); continue }
+    const rewrites = deliverablePathRewrites(packDeliverables, oldId, ws.path)
+    if (item.action === 'identical') {
+      // A session can be textually identical while its recorded deliverable
+      // paths still point at the source computer. Re-home those paths once the
+      // files are present, without changing the conversation.
+      try {
+        if (rewrites.size > 0 && sessions?.get?.(oldId) === undefined) {
+          const local = await readStoredLog(ctx, persistence, oldId)
+          const rewritten = rewriteDeliverablePaths(local.events, rewrites)
+          if (JSON.stringify(rewritten) !== JSON.stringify(local.events)) {
+            const st = await localStat(persistence, oldId)
+            const path = st?.location?.path
+            if (typeof path !== 'string' || path === '') throw new Error('会话没有可写的日志文件')
+            const newHeader = { ...logicalHeader(physicalHeader(st.header, ws.path)), cwd: ws.path }
+            const backup = await backupArtifact(path, oldId)
+            await writeAtomic(path, encodeStoredLog(path, newHeader, rewritten))
+            const ok = await verifyStored(ctx, persistence, oldId, rewritten.length, { header: physicalHeader(st.header, ws.path), validateMerged: false })
+            if (!ok) {
+              await copyFile(backup, path)
+              throw new Error('成果文件路径改写后回读校验失败，已恢复原文件')
+            }
+            await refreshProjectionCache(ctx, oldId, newHeader, local.inheritedEventCount ?? 0, rewritten)
+            result.changed = true
+          }
+        }
+      } catch (error) {
+        result.failures.push({ id: oldId, reason: `改写成果文件路径失败: ${messageOf(error)}` })
+      }
+      result.identical.push(oldId)
+      continue
+    }
     if (item.action === 'failed') { result.failures.push({ id: oldId, reason: item.message ?? '预检失败' }); continue }
     if (item.action === 'skip-live') { result.failures.push({ id: oldId, reason: '会话当前打开/运行中，未修改（切到别的会话后再同步）' }); continue }
     if (item.action === 'skip-format') { result.failures.push({ id: oldId, reason: '会话格式需要迁移，未覆盖' }); continue }
@@ -1266,7 +1337,7 @@ async function applyPack(ctx, ws, parsed, packAttachments = []) {
         const path = st?.location?.path
         if (typeof path !== 'string' || path === '') throw new Error('会话没有可合并的日志文件')
         const local = await readStoredLog(ctx, persistence, oldId)
-        const mergedEvents = mergeSessionEvents(local.events, item.events)
+        const mergedEvents = mergeSessionEvents(local.events, rewriteDeliverablePaths(item.events, rewrites))
         if (mergedEvents.length > MAX_EVENTS) throw new Error('合并后的会话事件数超过上限')
         const physicalValidationHeader = physicalHeader(st.header, ws.path)
         await validateMergedWithDshIfAvailable(physicalValidationHeader, mergedEvents)
@@ -1294,15 +1365,16 @@ async function applyPack(ctx, ws, parsed, packAttachments = []) {
         const path = st?.location?.path
         if (typeof path !== 'string' || path === '') throw new Error('会话没有可覆盖的日志文件')
         const newHeader = { ...logicalHeader(physicalHeader(item.header, ws.path)), cwd: ws.path }
-        const bytes = encodeStoredLog(path, newHeader, item.events)
+        const rewrittenEvents = rewriteDeliverablePaths(item.events, rewrites)
+        const bytes = encodeStoredLog(path, newHeader, rewrittenEvents)
         const backup = await backupArtifact(path, oldId)
         await writeAtomic(path, bytes)
-        const ok = await verifyStored(ctx, persistence, oldId, item.events.length)
+        const ok = await verifyStored(ctx, persistence, oldId, rewrittenEvents.length)
         if (!ok) {
           await copyFile(backup, path)
           throw new Error('覆盖后回读校验失败，已恢复原文件')
         }
-        await refreshProjectionCache(ctx, oldId, newHeader, item.inheritedEventCount, item.events)
+        await refreshProjectionCache(ctx, oldId, newHeader, item.inheritedEventCount, rewrittenEvents)
         result.overwritten.push({ id: oldId, backup })
         result.changed = true
         continue
@@ -1311,7 +1383,7 @@ async function applyPack(ctx, ws, parsed, packAttachments = []) {
       // create (absent locally) or newid (local newer)
       const targetId = item.action === 'newid' ? idMap.get(oldId) : oldId
       const header = buildExportHeader(item.header, targetId, ws.path, idMap)
-      const events = retargetEvents(item.events, oldId, targetId, item.inheritedEventCount)
+      const events = rewriteDeliverablePaths(retargetEvents(item.events, oldId, targetId, item.inheritedEventCount), rewrites)
       const handle = await persistence.create(header, { inheritedEventCount: item.inheritedEventCount })
       try {
         await appendAll(handle, events)
@@ -1388,10 +1460,17 @@ async function planSyncWorkspace(ctx, sessionId) {
       continue
     }
 
+    let packDeliverables
     try {
       validatePackAttachments(manifest.version, manifest.attachments, entries)
     } catch (error) {
       skippedPackages.push({ file, reason: 'bad-attachments', message: messageOf(error) })
+      continue
+    }
+    try {
+      packDeliverables = validatePackDeliverables(manifest.version, manifest.deliverables, entries)
+    } catch (error) {
+      skippedPackages.push({ file, reason: 'bad-deliverables', message: messageOf(error) })
       continue
     }
 
@@ -1432,6 +1511,7 @@ async function planSyncWorkspace(ctx, sessionId) {
         origin: typeof item.header.origin === 'string' ? item.header.origin : null,
         parentSession: typeof item.header.parentSession === 'string' ? item.header.parentSession : null,
         root: item.meta?.root === true,
+        deliverableCount: packDeliverables.filter((deliverable) => deliverable.sessionId === item.header.id).length,
         action: pre.action,
         selectable: ['create', 'overwrite', 'merge', 'newid', 'identical'].includes(pre.action),
         ...(typeof pre.message === 'string' ? { message: pre.message } : {}),
@@ -1515,10 +1595,17 @@ async function syncWorkspace(ctx, sessionId, selection) {
 
     // Validate every attachment and session in the pack before writing anything.
     let packAttachments
+    let packDeliverables
     try {
       packAttachments = validatePackAttachments(manifest.version, manifest.attachments, entries)
     } catch (error) {
       report.skippedPackages.push({ file, reason: 'bad-attachments', message: messageOf(error) })
+      continue
+    }
+    try {
+      packDeliverables = validatePackDeliverables(manifest.version, manifest.deliverables, entries)
+    } catch (error) {
+      report.skippedPackages.push({ file, reason: 'bad-deliverables', message: messageOf(error) })
       continue
     }
 
@@ -1554,7 +1641,8 @@ async function syncWorkspace(ctx, sessionId, selection) {
     if (selectedParsed.length === 0) continue
     const selectedIds = new Set(selectedParsed.map((item) => item.header.id))
     const selectedAttachments = hasSelection ? attachmentsForSessions(packAttachments, selectedParsed) : packAttachments
-    const outcome = await applyPack(ctx, ws, selectedParsed, selectedAttachments)
+    const selectedDeliverables = hasSelection ? deliverablesForSessions(packDeliverables, [...selectedIds]) : packDeliverables
+    const outcome = await applyPack(ctx, ws, selectedParsed, selectedAttachments, selectedDeliverables)
     const entry = { file, ...outcome, deleted: false }
     if (hasSelection) {
       entry.selectedCount = selectedParsed.length
@@ -1680,7 +1768,7 @@ export function apply(ctx) {
       if (req.method === 'POST' && path === `${ROUTE}/upload`) {
         const body = await readJson(req)
         const sessionIds = Array.isArray(body.sessionIds) ? body.sessionIds.filter((id) => typeof id === 'string') : undefined
-        const result = await uploadWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '', sessionIds)
+        const result = await uploadWorkspace(ctx, typeof body.sessionId === 'string' ? body.sessionId : '', sessionIds, body.includeDeliverables === true)
         return sendJson(res, result.ok ? 200 : 400, result)
       }
 
