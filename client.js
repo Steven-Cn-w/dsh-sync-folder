@@ -41,11 +41,15 @@ window.__ModuleLoader__.load({
       'result.uploadReplaced': '{file} · {count} 个会话 · {size}（已覆盖原有备份）',
       'result.uploadAttachments': '已打包附件：{count} 个 · {size}',
       'result.attachmentsMissing': '注意：本机缺少 {count} 个被会话引用的附件对象，未打包（只影响本来就已缺失的旧附件）',
+      'result.uploadDeliverables': '已打包成果文件：{count} 个 · {size}',
+      'result.deliverablesMissing': '注意：有 {count} 个成果文件未打包（本机找不到、不可读或超过大小上限）',
+      'result.deliverablesNone': '已勾选同步成果文件，但所选会话没有可打包的成果文件',
       'result.deleted': '已删除原包',
       'result.kept': '有失败项，原包保留',
       'result.keptUnselected': '还有 {count} 个未选择的会话，原包保留',
       'result.counts': '新建 {imported} · 覆盖 {overwritten} · 合并 {merged} · 相同 {identical} · 失败 {failed}',
       'result.attachments': '附件 {total} 个：新增 {imported} · 已存在 {existing}',
+      'result.deliverables': '成果文件 {total} 个：新增 {imported} · 覆盖 {overwritten} · 已存在 {existing}',
       'result.skippedPackages': '跳过的包：',
       'result.failure': '{id}: {reason}',
       'result.skipped': '{file}: {message}',
@@ -57,6 +61,8 @@ window.__ModuleLoader__.load({
       'select.syncTitle': '选择要同步的会话',
       'select.uploadHint': '只打包勾选的会话及它们引用的附件。上传会覆盖本机此工作区原有的同步包，未选的会话不会进入新包。',
       'select.syncHint': '只处理勾选的会话及它们引用的附件；未选的会话会留在原包里，原包不会删除。',
+      'select.deliverables': '同步成果文件',
+      'select.deliverablesHint': '同时打包所选会话的成果文件（deliverables/presented 里列出的文件）；同步时自动导入本机工作区。',
       'select.all': '全选',
       'select.none': '全不选',
       'select.selected': '已选 {count} / {total} 个',
@@ -103,11 +109,15 @@ window.__ModuleLoader__.load({
       'result.uploadReplaced': '{file} · {count} sessions · {size} (replaced existing backup)',
       'result.uploadAttachments': 'Attachments packed: {count} · {size}',
       'result.attachmentsMissing': 'Note: {count} referenced attachment objects are missing locally and were not packed (only pre-existing missing attachments are affected)',
+      'result.uploadDeliverables': 'Deliverables packed: {count} · {size}',
+      'result.deliverablesMissing': 'Note: {count} deliverable file(s) were not packed (missing, unreadable, or over the size limit)',
+      'result.deliverablesNone': 'Deliverables sync is checked, but the selected sessions have no packable deliverables',
       'result.deleted': 'Source pack deleted',
       'result.kept': 'Kept the pack because some items failed',
       'result.keptUnselected': '{count} unselected session(s) remain — kept the pack',
       'result.counts': 'new {imported} · overwritten {overwritten} · merged {merged} · same {identical} · failed {failed}',
       'result.attachments': 'Attachments {total}: new {imported} · already present {existing}',
+      'result.deliverables': 'Deliverables {total}: new {imported} · overwritten {overwritten} · already present {existing}',
       'result.skippedPackages': 'Skipped packs:',
       'result.failure': '{id}: {reason}',
       'result.skipped': '{file}: {message}',
@@ -119,6 +129,8 @@ window.__ModuleLoader__.load({
       'select.syncTitle': 'Choose sessions to sync',
       'select.uploadHint': 'Only the checked sessions and their referenced attachments are packed. Upload overwrites the existing pack for this workspace on this computer; unselected sessions are not included.',
       'select.syncHint': 'Only the checked sessions and their referenced attachments are processed. Unselected sessions stay in the pack, and the pack is kept.',
+      'select.deliverables': 'Sync deliverables',
+      'select.deliverablesHint': 'Also pack the presented deliverable files listed in the selected sessions; sync imports them into the local workspace.',
       'select.all': 'Select all',
       'select.none': 'Select none',
       'select.selected': '{count} of {total} selected',
@@ -187,6 +199,10 @@ window.__ModuleLoader__.load({
       '.dshsf-row-main{min-width:0;flex:1}',
       '.dshsf-row-title{font-size:13px;line-height:1.45;word-break:break-word}',
       '.dshsf-row-sub{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);margin-top:2px;word-break:break-all}',
+      '.dshsf-deliverables-row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;margin:8px 0;border:1px solid var(--dsw-alias-border-l2);',
+      'border-radius:8px;cursor:pointer}',
+      '.dshsf-deliverables-row:hover{background:var(--dsw-alias-bg-layer-2)}',
+      '.dshsf-deliverables-row input[type=checkbox]{margin:2px 0 0;flex:none}',
     ].join('')
 
     /* ------------------------------------------------------------------ */
@@ -206,6 +222,7 @@ window.__ModuleLoader__.load({
       planSessionId: '',
       plan: null,
       selection: {},
+      includeDeliverables: true,
     }
     let pickDirectory = null
     const listeners = new Set()
@@ -285,6 +302,7 @@ window.__ModuleLoader__.load({
           planSessionId: sessionId,
           plan: json,
           selection: {},
+          includeDeliverables: true,
           needsReload: false,
         })
       } catch (error) {
@@ -300,7 +318,7 @@ window.__ModuleLoader__.load({
       const chosen = items.filter((item) => snapshot.selection[selectionKey(op, item)] === true)
       if (chosen.length === 0) return
       const body = op === 'upload'
-        ? { sessionId, sessionIds: chosen.map((item) => item.id) }
+        ? { sessionId, sessionIds: chosen.map((item) => item.id), includeDeliverables: snapshot.includeDeliverables === true }
         : { sessionId, selection: chosen.map((item) => ({ file: item.file, id: item.id })) }
       setSnapshot({ busy: true, busyOp: op, dialog: 'busy', result: null, needsReload: false })
       try {
@@ -430,6 +448,14 @@ window.__ModuleLoader__.load({
         if (Number(result.missingAttachmentCount) > 0) {
           lines.push({ key: 'upload-attachments-missing', text: t('result.attachmentsMissing', { count: result.missingAttachmentCount }), error: true })
         }
+        if (Number(result.deliverableCount) > 0) {
+          lines.push({ key: 'upload-deliverables', text: t('result.uploadDeliverables', { count: result.deliverableCount, size: sizeLabel(result.deliverableBytes) }) })
+        } else if (result.deliverablesRequested === true) {
+          lines.push({ key: 'upload-deliverables-none', text: t('result.deliverablesNone') })
+        }
+        if (Number(result.missingDeliverableCount) > 0) {
+          lines.push({ key: 'upload-deliverables-missing', text: t('result.deliverablesMissing', { count: result.missingDeliverableCount }), error: true })
+        }
         return lines
       }
       const processed = Array.isArray(result.processed) ? result.processed : []
@@ -456,6 +482,17 @@ window.__ModuleLoader__.load({
               total: p.attachmentCount,
               imported: p.attachmentsImported ?? 0,
               existing: p.attachmentsExisting ?? 0,
+            }),
+          })
+        }
+        if (Number(p.deliverableCount) > 0) {
+          lines.push({
+            key: `deliverables-${i}`,
+            text: t('result.deliverables', {
+              total: p.deliverableCount,
+              imported: p.deliverablesImported ?? 0,
+              overwritten: p.deliverablesOverwritten ?? 0,
+              existing: p.deliverablesExisting ?? 0,
             }),
           })
         }
@@ -575,6 +612,16 @@ window.__ModuleLoader__.load({
                 }),
               ),
             ),
+          op === 'upload' ? h('label', { className: 'dshsf-deliverables-row' },
+            h('input', {
+              type: 'checkbox', checked: s.includeDeliverables === true,
+              onChange: (event) => setSnapshot({ includeDeliverables: event.target.checked === true }),
+            }),
+            h('div', { className: 'dshsf-row-main' },
+              h('div', { className: 'dshsf-row-title' }, t('select.deliverables')),
+              h('div', { className: 'dshsf-row-sub' }, t('select.deliverablesHint')),
+            ),
+          ) : null,
           skipped.length > 0 ? h('div', { className: 'dshsf-note' },
             skipped.map((sp) => h('div', {
               key: `skip-${sp.file}-${sp.reason}`, className: 'dshsf-error',
