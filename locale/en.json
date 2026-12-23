@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Sync folder",
-    "description": "Upload selected workspace sessions and their referenced image/file attachments as a ZIP into a local sync folder. Sync imports selected sessions, overwriting fast-forwarded copies or merging diverged histories into the same session with validated lifecycle events."
+    "description": "Upload selected workspace sessions and their referenced image/file attachments as a ZIP into a local sync folder. Sync imports selected sessions, overwriting fast-forwarded copies or merging diverged histories into the same session while preserving compaction state and adding only missing visible turns."
   }
 }

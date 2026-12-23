@@ -231,14 +231,76 @@ function hasOpenTurnAt(events, endExclusive) {
   return open
 }
 
-function collectMergeUnits(events, start, branch) {
+/** Replay surface operations and return the seqs still visible to DSH. */
+function finalSurfaceSequences(events) {
+  const surface = []
+  for (const event of events) {
+    const op = event?.surfaceOp
+    if (op === undefined || op === null) continue
+    if (op === 'append') { surface.push(event.seq); continue }
+    if (op && typeof op === 'object' && op.op === 'replace') {
+      const first = surface.indexOf(op.startSeq)
+      const last = surface.indexOf(op.endSeq)
+      if (first < 0 || last < first) throw new Error(`会话 surface 替换范围无效（seq ${event.seq}）`)
+      surface.splice(first, last - first + 1, event.seq)
+      continue
+    }
+    throw new Error(`未知的会话 surface 操作（seq ${event.seq}）`)
+  }
+  return new Set(surface)
+}
+
+/** Real conversation only; DSH-injected context is regenerated per request. */
+function isMergedConversationMessage(event) {
+  if (!MERGE_MESSAGE_TYPES.has(event?.type)) return false
+  if (event.type !== 'user/message') return true
+  const kind = event.data?.source?.kind
+  return kind === undefined || kind === 'user'
+}
+
+function mergeUnitSignature(unit) {
+  return unit.events.map((event) => mergeMessageKey(event)).join('\n')
+}
+
+function latestVisibleTime(units) {
+  let latest = 0
+  for (const unit of units) {
+    for (const event of unit.events) {
+      if (Number.isFinite(event?.time) && event.time > latest) latest = event.time
+    }
+  }
+  return latest
+}
+
+/**
+ * Collect only the conversation events that remain on the final surface of a
+ * branch. Events shadowed by compaction or pruned-away tool results must NOT
+ * be revived: they were already replaced by a compact checkpoint summary (or
+ * by replacement results), and reviving them balloons the context window.
+ */
+function collectVisibleConversationUnits(events) {
+  const visible = finalSurfaceSequences(events)
+  // A pruned tool result is kept on the surface as a replacement event whose
+  // seq sits later in the log, not necessarily inside the turn that made the
+  // call. Pair those replacement results back with their assistant tool-call
+  // so rebuilt turns never contain an unfinished tool call.
+  const replacementResults = new Map()
+  for (const event of events) {
+    if (!visible.has(event?.seq) || event.type !== 'tool/result' || event.surfaceOp === 'append') continue
+    const callId = event.data?.message?.toolCallId
+    if (typeof callId === 'string' && callId !== '' && !replacementResults.has(callId)) replacementResults.set(callId, event)
+  }
+  const isVisibleConversationEvent = (event) => {
+    if (!visible.has(event?.seq) || !isMergedConversationMessage(event)) return false
+    if (event.type === 'tool/result' && event.surfaceOp !== 'append') return false
+    return true
+  }
   const units = []
   let current = null
   let index = 0
-  for (let i = start; i < events.length; i += 1) {
-    const event = events[i]
+  for (const event of events) {
     if (event?.type === 'turn/start') {
-      current = { startTime: Number.isFinite(event.time) ? event.time : 0, events: [], branch, index: index++ }
+      current = { startTime: Number.isFinite(event.time) ? event.time : 0, events: [], index: index++ }
       continue
     }
     if (current) {
@@ -247,14 +309,37 @@ function collectMergeUnits(events, start, branch) {
         current = null
         continue
       }
-      if (MERGE_MESSAGE_TYPES.has(event?.type) && event?.surfaceOp === 'append') current.events.push(event)
+      if (isVisibleConversationEvent(event)) current.events.push(event)
       continue
     }
-    if (MERGE_MESSAGE_TYPES.has(event?.type) && event?.surfaceOp === 'append') {
-      units.push({ startTime: Number.isFinite(event.time) ? event.time : 0, events: [event], branch, index: index++ })
+    if (isVisibleConversationEvent(event)) {
+      units.push({ startTime: Number.isFinite(event.time) ? event.time : 0, events: [event], index: index++ })
     }
   }
   if (current && current.events.length > 0) units.push(current)
+  const attached = new Set()
+  for (const unit of units) {
+    const knownResults = new Set(unit.events
+      .filter((event) => event.type === 'tool/result')
+      .map((event) => event.data?.message?.toolCallId)
+      .filter((id) => typeof id === 'string'))
+    const ordered = []
+    for (const event of unit.events) {
+      ordered.push(event)
+      if (event.type !== 'assistant/message') continue
+      const content = Array.isArray(event.data?.message?.content) ? event.data.message.content : []
+      for (const block of content) {
+        if (!block || block.type !== 'tool-call' || typeof block.id !== 'string') continue
+        if (knownResults.has(block.id) || attached.has(block.id)) continue
+        const replacement = replacementResults.get(block.id)
+        if (!replacement) continue
+        ordered.push(replacement)
+        attached.add(block.id)
+        knownResults.add(block.id)
+      }
+    }
+    unit.events = ordered
+  }
   return units
 }
 
@@ -366,40 +451,108 @@ function validateMergedSessionEvents(events) {
   return true
 }
 
+function conversationPayloadSize(units) {
+  let size = 0
+  for (const unit of units) for (const event of unit.events) size += JSON.stringify(event).length
+  return size
+}
+
+function surfacePayloadSize(events) {
+  const visible = finalSurfaceSequences(events)
+  let size = 0
+  for (const seq of visible) size += JSON.stringify(events[seq]).length
+  return size
+}
+
 /**
- * Merge two diverged histories of the same session.
- * Keeps the shared event prefix, then merges user/assistant/tool-result
- * messages from both suffixes in turn-start time order. Every merged unit gets
- * explicit, contiguous turn/start, step/start, step/end, tool/call and
- * turn/end events: DSH does NOT reconstruct these relationships from the
- * surface. Compaction/replacement events are intentionally omitted from the
- * suffix so previously hidden raw history stays visible; the shared prefix is
- * copied verbatim. The function validates its result before returning.
+ * Units from the other branch that the primary stored log does not already
+ * account for. Checking raw append message keys (not only the primary's
+ * currently visible keys) is important: a message that exists in primary's
+ * history but was shadowed by a compaction summary is already represented by
+ * that summary and must not be re-appended as raw history.
+ */
+function missingVisibleUnits(primaryEvents, primaryUnits, otherUnits) {
+  const primaryVisibleKeys = new Set(primaryUnits.map(mergeUnitSignature))
+  const rawKeys = mergeMessageKeys(primaryEvents)
+  const rawCallIds = new Set()
+  for (const event of primaryEvents) {
+    if (event?.type !== 'assistant/message') continue
+    const content = Array.isArray(event.data?.message?.content) ? event.data.message.content : []
+    for (const block of content) if (block?.type === 'tool-call' && typeof block.id === 'string') rawCallIds.add(block.id)
+  }
+  const present = (event) => {
+    if (rawKeys.has(mergeMessageKey(event))) return true
+    if (event.type === 'tool/result' && event.surfaceOp !== 'append') {
+      const callId = event.data?.message?.toolCallId
+      if (typeof callId === 'string' && rawCallIds.has(callId)) return true
+    }
+    return false
+  }
+  return otherUnits.filter((unit) => {
+    const signature = mergeUnitSignature(unit)
+    if (primaryVisibleKeys.has(signature)) return false
+    return !unit.events.every(present)
+  })
+}
+
+function mergeCandidate(primaryEvents, primaryUnits, otherUnits) {
+  const missing = missingVisibleUnits(primaryEvents, primaryUnits, otherUnits)
+  return {
+    primaryEvents,
+    primaryUnits,
+    missing,
+    cost: surfacePayloadSize(primaryEvents) + conversationPayloadSize(missing),
+  }
+}
+
+/**
+ * Merge two diverged histories of the same session without reviving compacted
+ * history. One complete stored log is used as the base so its compaction
+ * summaries, replacement tool results and surface state stay intact. Only
+ * untracked turn units from the other branch's final visible conversation are
+ * rebuilt and appended (with explicit turn/step/tool lifecycle). Both bases
+ * are evaluated and the one producing the smaller final visible payload wins
+ * (ties prefer fewer appended units and the later visible tail), so a heavily
+ * compacted branch is preferred over an uncompacted copy. The result is
+ * validated before returning.
  */
 function mergeSessionEvents(localEvents, packEvents) {
-  const prefix = eventPrefixLength(localEvents, packEvents)
-  if (hasOpenTurnAt(localEvents, prefix) || hasOpenTurnAt(packEvents, prefix)) {
+  if (hasOpenTurnAt(localEvents, localEvents.length) || hasOpenTurnAt(packEvents, packEvents.length)) {
     throw new Error('会话历史在不完整轮次内分叉，暂不支持自动合并')
   }
-  let maxTurn = 0
-  for (let i = 0; i < prefix; i += 1) {
-    if (localEvents[i]?.type === 'turn/start' && Number.isInteger(localEvents[i]?.data?.turn)) {
-      maxTurn = Math.max(maxTurn, localEvents[i].data.turn)
-    }
+  const localUnits = collectVisibleConversationUnits(localEvents)
+  const packUnits = collectVisibleConversationUnits(packEvents)
+  const localCandidate = mergeCandidate(localEvents, localUnits, packUnits)
+  const packCandidate = mergeCandidate(packEvents, packUnits, localUnits)
+  const orderingPenalty = (candidate) => {
+    const latest = latestVisibleTime(candidate.primaryUnits)
+    return candidate.missing.filter((unit) => unit.startTime < latest).length
   }
-  const units = []
-  const seen = new Set()
-  for (const unit of [...collectMergeUnits(localEvents, prefix, 0), ...collectMergeUnits(packEvents, prefix, 1)]) {
-    const signature = unit.events.map((event) => mergeMessageKey(event)).join('\n')
-    if (seen.has(signature)) continue
-    seen.add(signature)
-    units.push(unit)
+  const localPenalty = orderingPenalty(localCandidate)
+  const packPenalty = orderingPenalty(packCandidate)
+  let chosen
+  if (localPenalty !== packPenalty) {
+    chosen = localPenalty < packPenalty ? localCandidate : packCandidate
+  } else if (localCandidate.cost !== packCandidate.cost) {
+    chosen = localCandidate.cost < packCandidate.cost ? localCandidate : packCandidate
+  } else if (localCandidate.missing.length !== packCandidate.missing.length) {
+    chosen = localCandidate.missing.length < packCandidate.missing.length ? localCandidate : packCandidate
+  } else if (latestVisibleTime(packUnits) > latestVisibleTime(localUnits)) {
+    chosen = packCandidate
+  } else {
+    chosen = localCandidate
   }
-  units.sort((a, b) => a.startTime - b.startTime || a.branch - b.branch || a.index - b.index)
+  const primaryEvents = chosen.primaryEvents
+  const otherEvents = chosen === localCandidate ? packEvents : localEvents
+  let missingUnits = chosen.missing
+  missingUnits = [...missingUnits].sort((a, b) => a.startTime - b.startTime || a.index - b.index)
 
-  const merged = localEvents.slice(0, prefix).map((event) => cloneJson(event))
-  const branchSeqMaps = [new Map(), new Map()]
-  let nextTurn = maxTurn
+  const merged = primaryEvents.map((event) => cloneJson(event))
+  let nextTurn = 0
+  for (const event of merged) {
+    if (event?.type === 'turn/start' && Number.isInteger(event.data?.turn)) nextTurn = Math.max(nextTurn, event.data.turn)
+  }
+  const otherSeqMap = new Map()
 
   function appendMergedUnit(unit) {
     nextTurn += 1
@@ -415,7 +568,7 @@ function mergeSessionEvents(localEvents, packEvents) {
     let lastTime = firstTime
     let pendingUsers = []
 
-    const remember = (original) => { branchSeqMaps[unit.branch].set(original.seq, merged.length - 1) }
+    const remember = (original) => { otherSeqMap.set(original.seq, merged.length - 1) }
     const startStep = (time) => {
       stepNo = nextStep
       nextStep += 1
@@ -493,31 +646,28 @@ function mergeSessionEvents(localEvents, packEvents) {
     emit('turn/end', lastTime, { turn, reason: { kind: 'completed' } })
   }
 
-  for (const unit of units) appendMergedUnit(unit)
+  for (const unit of missingUnits) appendMergedUnit(unit)
 
-  let latestTitle
-  let latestTitleBranch = -1
-  for (const [events, branch] of [[localEvents, 0], [packEvents, 1]]) {
+  function latestTitleIn(events) {
+    let latest
     for (const event of events) {
       if (event?.type !== 'session/title' || typeof event?.data?.title !== 'string') continue
-      if (!latestTitle || (event.time ?? 0) >= (latestTitle.time ?? 0)) {
-        latestTitle = event
-        latestTitleBranch = branch
-      }
+      if (!latest || (event.time ?? 0) >= (latest.time ?? 0)) latest = event
     }
+    return latest
   }
-  if (latestTitle) {
-    const copy = cloneJson(latestTitle)
+  const primaryTitle = latestTitleIn(primaryEvents)
+  const otherTitle = latestTitleIn(otherEvents)
+  const appendOtherTitle = Boolean(otherTitle) && (!primaryTitle || (otherTitle.time ?? 0) > (primaryTitle.time ?? 0))
+  if (appendOtherTitle) {
+    const copy = cloneJson(otherTitle)
     delete copy.surfaceOp
     delete copy.sourceEventSeqs
-    const map = branchSeqMaps[latestTitleBranch]
     const oldRefs = Array.isArray(copy.data?.messageSeqs) ? copy.data.messageSeqs : []
     let mapped = []
     let refsOk = true
     for (const oldSeq of oldRefs) {
-      let newSeq
-      if (Number.isInteger(oldSeq) && oldSeq >= 0 && oldSeq < prefix) newSeq = oldSeq
-      else newSeq = map.get(oldSeq)
+      const newSeq = otherSeqMap.get(oldSeq)
       if (!Number.isInteger(newSeq) || newSeq < 0 || newSeq >= merged.length) { refsOk = false; break }
       mapped.push(newSeq)
     }
@@ -527,8 +677,7 @@ function mergeSessionEvents(localEvents, packEvents) {
       if (copy.data && typeof copy.data === 'object') copy.data.source = { kind: 'user' }
     }
     if (copy.data && typeof copy.data === 'object') copy.data.messageSeqs = mapped
-    const isUserTitle = copy.data?.source?.kind === 'user'
-    if ((mapped.length === 0) !== isUserTitle) {
+    if ((mapped.length === 0) !== (copy.data?.source?.kind === 'user')) {
       if (copy.data && typeof copy.data === 'object') {
         copy.data.messageSeqs = []
         copy.data.source = { kind: 'user' }
@@ -1027,13 +1176,16 @@ async function describeSyncAction(ctx, persistence, item) {
       return { action: 'overwrite', localInfo }
     }
 
-    // Diverged event streams: first check whether one side's conversation
-    // history is already a superset of the other (normal after a merge).
-    const localKeys = mergeMessageKeys(localEvents)
-    const packKeys = mergeMessageKeys(packEvents)
-    const packContained = [...packKeys].every((key) => localKeys.has(key))
+    // Diverged event streams: first check whether one side's *visible*
+    // conversation is already a superset of the other (normal after a merge).
+    // Do not use raw events here: compacted/pruned messages are intentionally
+    // not revived by a merge, so raw-key containment would misclassify a
+    // completed merge as still divergent.
+    const localKeys = new Set(collectVisibleConversationUnits(localEvents).map(mergeUnitSignature))
+    const packKeys = new Set(collectVisibleConversationUnits(packEvents).map(mergeUnitSignature))
+    const packContained = packKeys.size > 0 && [...packKeys].every((key) => localKeys.has(key))
     if (packContained) return { action: 'identical', localInfo }
-    const localContained = [...localKeys].every((key) => packKeys.has(key))
+    const localContained = localKeys.size > 0 && [...localKeys].every((key) => packKeys.has(key))
     if (localContained) {
       if (local.live !== undefined) return { action: 'skip-live', localInfo }
       if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }

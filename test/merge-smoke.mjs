@@ -66,6 +66,11 @@ function makeTurn(turn, messages, startAt) {
           },
         },
       })
+      out.push({
+        type: 'tool/call', seq: 0, time, data: {
+          turn, step: 1, callId: message.id, name: message.name ?? 'dummy_tool', arguments: message.arguments ?? '{}',
+        },
+      })
     } else if (message.role === 'tool-result') {
       out.push({
         type: 'tool/result', seq: 0, time, surfaceOp: 'append',
@@ -204,6 +209,54 @@ try {
   assert.equal(toolCall.data.step, 1)
   const toolResult = toolMerged.find((e) => e.type === 'tool/result' && e.data.message.toolCallId === 'call_test_1')
   assert.deepEqual([toolResult.data.turn, toolResult.data.step], [toolCall.data.turn, toolCall.data.step])
+
+  // Compaction regression: old raw messages shadowed by a compact checkpoint
+  // must not be revived from the uncompacted branch (that is what bloated a
+  // real session's context past its model window).
+  function visibleUserTexts(events) {
+    const surface = []
+    for (const event of events) {
+      const op = event.surfaceOp
+      if (op === 'append') surface.push(event.seq)
+      else if (op && op.op === 'replace') {
+        const first = surface.indexOf(op.startSeq)
+        const last = surface.indexOf(op.endSeq)
+        if (first >= 0 && last >= first) surface.splice(first, last - first + 1, event.seq)
+      }
+    }
+    return surface
+      .map((seq) => events[seq])
+      .filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'user')
+      .map((event) => event.data.content[0].text)
+  }
+  const oldLocalTurn = makeTurn(2, [
+    { role: 'user', text: 'old-shadowed-user', id: 'u-old' },
+    { role: 'assistant', text: 'old-shadowed-assistant' },
+  ], now + 20)
+  const beforeCheckpoint = renumber([...prefix, ...oldLocalTurn])
+  const turn2FirstSeq = beforeCheckpoint.findIndex((e) => e.type === 'user/message' && e.data.id === 'u-old')
+  const turn2LastSeq = beforeCheckpoint.length - 3
+  const checkpoint = {
+    type: 'user/message', seq: 0, time: now + 25,
+    surfaceOp: { op: 'replace', startSeq: turn2FirstSeq, endSeq: turn2LastSeq },
+    data: {
+      role: 'user', id: 'checkpoint-old', source: { kind: 'compact-checkpoint', compactionId: 'test' },
+      content: [{ type: 'text', text: 'old-shadowed-user and old-shadowed-assistant summary' }],
+    },
+  }
+  const compactedLocal = renumber([
+    ...beforeCheckpoint, checkpoint,
+    ...makeTurn(3, [{ role: 'user', text: 'local-after-checkpoint', id: 'u-local-after' }], now + 60),
+  ])
+  const uncompactedPack = renumber([
+    ...prefix, ...oldLocalTurn,
+    ...makeTurn(3, [{ role: 'user', text: 'pack-new-after', id: 'u-pack-after' }], now + 70),
+  ])
+  const compactedMerged = mergeSessionEvents(compactedLocal, uncompactedPack)
+  assert.equal(validateMergedSessionEvents(compactedMerged), true)
+  assert.equal(compactedMerged.filter((e) => e.type === 'user/message' && e.data?.source?.kind === 'compact-checkpoint').length, 1)
+  assert.deepEqual(visibleUserTexts(compactedMerged), ['prefix-user', 'local-after-checkpoint', 'pack-new-after'])
+  assert.ok(compactedMerged.length < uncompactedPack.length + 30, 'shadowed old raw history was not revived')
 
   await configure(sourceHome)
   await configure(targetHome)
