@@ -1,6 +1,6 @@
 {
   "name": "dsh-sync-folder",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Pack a workspace's DSH sessions, their referenced attachments, and optionally their presented deliverable files into one ZIP in a local sync folder and import packs from other computers, merging diverged histories into the same session while preserving compaction state and validated lifecycle events.",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
   },
   "engines": {
     "node": ">=22.15.0",
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.4 <0.4.0-0"
+    "dsh": ">=0.2.3 <0.3.0-0 || >=0.3.0-rc.4 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "keywords": [
     "dsh-plugin",

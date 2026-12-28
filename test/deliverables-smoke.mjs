@@ -28,7 +28,7 @@ const sourceExternal = join(externalDir, externalName)
 await writeFile(sourceInside, 'docx-v1')
 await writeFile(sourceExternal, 'xlsx-v1')
 
-function makeEnv(homeDir, wsPath) {
+function makeEnv(homeDir, wsPath, title, environmentId = 'env-test') {
   const sessionsDir = join(homeDir, 'sessions')
   const store = new Map()
   async function writeLog(entry) {
@@ -73,12 +73,25 @@ function makeEnv(homeDir, wsPath) {
   }
   const live = new Map()
   const ws = {
-    id: 'ws-test', path: wsPath, title: 'Test workspace', sessionIds: [],
+    // DSH 0.4 workspace shape: no `path`; the main directory lives on its
+    // default environment and is read through workspaceRegistry.environments.
+    id: 'ws-test', defaultEnvironmentId: environmentId, title, sessionIds: [],
     async attachSession(sessionId) { if (!ws.sessionIds.includes(sessionId)) ws.sessionIds.push(sessionId) },
   }
   const ctx = {
     get(name) {
-      if (name === 'workspaceRegistry') return { list: async () => [ws], get: () => ws }
+      if (name === 'workspaceRegistry') {
+        return {
+          list: async () => [ws],
+          get: () => ws,
+          environments: {
+            mainDirectory(id) {
+              assert.equal(id, ws.defaultEnvironmentId)
+              return wsPath
+            },
+          },
+        }
+      }
       if (name === 'sessionPersistence') return persistence
       if (name === 'sessions') return live
       if (name === 'attachments') return { root: join(homeDir, 'attachments', 'v1') }
@@ -86,16 +99,17 @@ function makeEnv(homeDir, wsPath) {
       return undefined
     },
   }
-  return { ctx, ws, store, persistence, sessionsDir, writeLog, readEvents }
+  return { ctx, ws, rootPath: wsPath, store, persistence, sessionsDir, writeLog, readEvents }
 }
 
 function seed(env, sessionEvents) {
   const events = [
     { type: 'session/title', time: now, data: { title: '标书编辑', messageSeqs: [], source: { kind: 'user' } } },
+    { type: 'environment/change', time: now, data: { id: env.ws.defaultEnvironmentId } },
     ...sessionEvents,
   ].map((event, index) => ({ ...event, seq: index }))
   const entry = {
-    header: { type: 'session', version: 4, id, createdAt: now - 1000, cwd: env.ws.path, isSeeded: false, delegationDepth: 0 },
+    header: { type: 'session', version: 4, id, createdAt: now - 1000, cwd: env.rootPath, isSeeded: false, delegationDepth: 0 },
     events,
     inheritedEventCount: 0,
     path: join(env.sessionsDir, `${id}.jsonl`),
@@ -121,8 +135,8 @@ function displayedPaths(events) {
 
 let exitCode = 0
 try {
-  const src = makeEnv(sourceHome, sourceWs)
-  const tgt = makeEnv(targetHome, targetWs)
+  const src = makeEnv(sourceHome, sourceWs, '源工作区', 'env-source')
+  const tgt = makeEnv(targetHome, targetWs, '源工作区')
   tgt.ws.sessionIds = [probeId]
   const session = seed(src, [
     {
@@ -154,9 +168,13 @@ try {
   assert.equal(uploaded.sessionCount, 1)
   assert.equal(uploaded.deliverableCount, 2)
   assert.equal(uploaded.missingDeliverableCount, 0)
+  assert.equal(uploaded.workspace.path, sourceWs)
+  assert.equal(uploaded.fileName, 'DSHsync_source-workspace.zip')
   const zipPath = join(syncFolder, uploaded.fileName)
   const entries = readZip(await readFile(zipPath))
   const manifest = JSON.parse(entries.get('dsh-sync.json').toString('utf8'))
+  assert.equal(manifest.workspace.path, sourceWs)
+  assert.equal(manifest.workspace.title, '源工作区')
   assert.equal(manifest.deliverables.length, 2)
   const insideItem = manifest.deliverables.find((x) => x.path === insideName)
   const externalItem = manifest.deliverables.find((x) => x.path === `deliverables-sync/${id}/${externalName}`)
@@ -168,11 +186,13 @@ try {
   const plan = await planSyncWorkspace(tgt.ctx, probeId)
   assert.equal(plan.ok, true, JSON.stringify(plan))
   assert.deepEqual(plan.skippedPackages, [])
+  assert.equal(plan.workspace.path, targetWs)
   assert.equal(plan.items[0].action, 'create')
   assert.equal(plan.items[0].deliverableCount, 2)
 
   const first = await syncWorkspace(tgt.ctx, probeId, [{ file: uploaded.fileName, id }])
   assert.equal(first.ok, true, JSON.stringify(first))
+  assert.equal(first.workspace.path, targetWs)
   const firstPack = first.processed[0]
   assert.deepEqual(firstPack.imported.map((x) => x.id), [id])
   assert.equal(firstPack.deliverableCount, 2)
@@ -182,7 +202,10 @@ try {
   assert.equal(await readFile(join(targetWs, insideName), 'utf8'), 'docx-v1')
   assert.equal(await readFile(join(targetWs, 'deliverables-sync', id, externalName), 'utf8'), 'xlsx-v1')
   const targetEntry = tgt.store.get(id)
+  assert.equal(targetEntry.header.cwd, targetWs)
   const targetEvents = await tgt.readEvents(targetEntry)
+  assert.deepEqual(targetEvents.filter((e) => e.type === 'environment/change').map((e) => e.data.id), ['env-test'])
+  assert.deepEqual(session.events.filter((e) => e.type === 'environment/change').map((e) => e.data.id), ['env-source'])
   const targetPaths = displayedPaths(targetEvents)
   assert.deepEqual(targetPaths, [join(targetWs, insideName), join(targetWs, 'deliverables-sync', id, externalName)])
   assert.equal(targetPaths.some((p) => p.includes(sourceWs) || p.includes(externalDir)), false)
@@ -191,7 +214,7 @@ try {
   // identical; sync must still update the file and keep a backup.
   await writeFile(sourceInside, 'docx-v2')
   process.env.DSH_HOME = sourceHome
-  const session2 = seed(src, session.events.slice(1))
+  const session2 = seed(src, session.events.slice(2))
   await src.writeLog(session2)
   const uploaded2 = await uploadWorkspace(src.ctx, id, [id], true)
   assert.equal(uploaded2.ok, true, JSON.stringify(uploaded2))
@@ -215,6 +238,20 @@ try {
   assert.equal(uploaded3.deliverablesRequested, false)
   const manifest3 = JSON.parse(readZip(await readFile(join(syncFolder, uploaded3.fileName))).get('dsh-sync.json').toString('utf8'))
   assert.deepEqual(manifest3.deliverables, [])
+
+  // A renamed workspace on another machine still matches the pack by the
+  // environment directory resolved for the DSH 0.4 workspace shape.
+  const renamed = makeEnv(join(root, 'renamed-home'), sourceWs, '源工作区（已改名）')
+  renamed.ws.sessionIds = [probeId]
+  await configure(join(root, 'renamed-home'))
+  process.env.DSH_HOME = join(root, 'renamed-home')
+  const renamedPlan = await planSyncWorkspace(renamed.ctx, probeId)
+  assert.equal(renamedPlan.ok, true, JSON.stringify(renamedPlan))
+  assert.equal(renamedPlan.workspace.path, sourceWs)
+  assert.deepEqual(renamedPlan.skippedPackages, [])
+  assert.equal(renamedPlan.items.length, 1)
+  assert.equal(renamedPlan.items[0].id, id)
+  assert.equal(renamedPlan.items[0].action, 'create')
 
   console.log('deliverables-smoke: PASS')
 } catch (error) {

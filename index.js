@@ -139,6 +139,58 @@ async function resolveWorkspace(ctx, sessionId) {
   throw new Error('找不到该会话所属的工作区')
 }
 
+/**
+ * Resolve the workspace's main directory on both generations of DSH:
+ * 0.4.0+ stores directories on the workspace's default environment, while
+ * 0.2.x/0.3.x exposed the directory directly as `ws.path`.
+ */
+function workspaceDirectory(ctx, ws) {
+  const registry = ctx.get('workspaceRegistry')
+  const envId = ws?.defaultEnvironmentId
+  const environments = registry?.environments
+  if (typeof envId === 'string' && envId !== '' && environments && typeof environments.mainDirectory === 'function') {
+    const dir = environments.mainDirectory(envId)
+    if (typeof dir === 'string' && dir !== '') return dir
+    throw new Error('工作区默认环境没有主目录')
+  }
+  if (typeof ws?.path === 'string' && ws.path !== '') return ws.path
+  throw new Error('无法确定工作区主目录')
+}
+
+/**
+ * Saved-environment ids are local registry keys, not portable identifiers.
+ * DSH 0.4+ sessions record the environment they follow in
+ * `environment/change`; a pack therefore carries the source computer's id and
+ * must be re-homed before it is stored under the receiving workspace. Earlier
+ * DSH versions reject this event outright, so refuse to write it for them.
+ */
+function normalizePackEnvironmentEvents(events, targetEnvironmentId) {
+  if (!Array.isArray(events) || !events.some((event) => event?.type === 'environment/change')) return events
+  const target = typeof targetEnvironmentId === 'string' && targetEnvironmentId !== '' ? targetEnvironmentId : null
+  if (target === null) throw new Error('此同步包来自 DSH 0.4 或更新版本，包含 environment/change 环境记录；请先升级接收端 DSH')
+  let changed = false
+  const normalized = events.map((event) => {
+    if (event?.type !== 'environment/change' || event.data?.id === target) return event
+    changed = true
+    return { ...event, data: { ...(event.data && typeof event.data === 'object' ? event.data : {}), id: target } }
+  })
+  return changed ? normalized : events
+}
+
+/** The saved environment a local session already follows, if any. */
+function followedEnvironmentId(events) {
+  if (!Array.isArray(events)) return undefined
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (event?.type === 'environment/change' && typeof event.data?.id === 'string' && event.data.id !== '') return event.data.id
+  }
+  return undefined
+}
+
+function workspaceEnvironmentId(ws) {
+  return typeof ws?.defaultEnvironmentId === 'string' && ws.defaultEnvironmentId !== '' ? ws.defaultEnvironmentId : undefined
+}
+
 async function flushLive(ctx, sessionId) {
   const sessions = ctx.get('sessions')
   const live = sessions?.get?.(sessionId)
@@ -932,6 +984,7 @@ async function planUploadWorkspace(ctx, sessionId) {
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
   const ws = await resolveWorkspace(ctx, sessionId)
+  const workspacePath = workspaceDirectory(ctx, ws)
   const persistence = ctx.get('sessionPersistence')
   if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
   const { ids } = await collectPackSessions(ctx, ws)
@@ -954,7 +1007,7 @@ async function planUploadWorkspace(ctx, sessionId) {
       isSubagent: st.header.origin === 'subagent',
     })
   }
-  return { ok: true, folder, workspace: { title: ws.title, path: ws.path }, items }
+  return { ok: true, folder, workspace: { title: ws.title, path: workspacePath }, items }
 }
 
 async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables = false) {
@@ -962,6 +1015,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
   const ws = await resolveWorkspace(ctx, sessionId)
+  const workspacePath = workspaceDirectory(ctx, ws)
   const persistence = ctx.get('sessionPersistence')
   const deviceId = await ensureDeviceId()
 
@@ -1016,7 +1070,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
   let deliverablePack = { deliverables: [], zipEntries: [], totalBytes: 0, missing: [] }
   if (includeDeliverables === true) {
     try {
-      deliverablePack = await collectDeliverablesForPack(deliverableSessions, ws.path)
+      deliverablePack = await collectDeliverablesForPack(deliverableSessions, workspacePath)
     } catch (error) {
       return { ok: false, code: 'deliverable-read-failed', message: `读取本地成果文件失败: ${messageOf(error)}` }
     }
@@ -1032,8 +1086,8 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
     createdAt: Date.now(),
     source: { deviceId, hostname: hostname() },
     workspace: {
-      path: typeof ws.path === 'string' ? ws.path : '',
-      title: typeof ws.title === 'string' ? ws.title : basename(String(ws.path || 'workspace')),
+      path: workspacePath,
+      title: typeof ws.title === 'string' && ws.title !== '' ? ws.title : basename(workspacePath),
     },
     sessions,
     attachments: attachmentPack.attachments,
@@ -1061,7 +1115,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
     if (!existingManifest || existingManifest.format !== FORMAT || !isSupportedFormatVersion(existingManifest.version)) {
       return { ok: false, code: 'existing-unreadable', message: `同步文件夹里的 ${fileName} 不是本插件的包，未覆盖` }
     }
-    if (!workspaceMatches(existingManifest.workspace, ws)) {
+    if (!workspaceMatches(existingManifest.workspace, ws, workspacePath)) {
       return { ok: false, code: 'name-conflict', message: `同步文件夹里的 ${fileName} 属于其他工作区，未覆盖` }
     }
     if (existingManifest?.source?.deviceId !== deviceId) {
@@ -1092,7 +1146,7 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
         if (!raw) continue
         const oldManifest = JSON.parse(raw.toString('utf8'))
         if (oldManifest?.format !== FORMAT || oldManifest?.source?.deviceId !== deviceId) continue
-        if (!workspaceMatches(oldManifest.workspace, ws)) continue
+        if (!workspaceMatches(oldManifest.workspace, ws, workspacePath)) continue
         await unlink(full)
         removedOld += 1
       } catch { /* leave unrelated/unreadable files alone */ }
@@ -1122,10 +1176,10 @@ async function uploadWorkspace(ctx, sessionId, sessionIds, includeDeliverables =
 /* Sync                                                                */
 /* ------------------------------------------------------------------ */
 
-function workspaceMatches(manifestWorkspace, ws) {
+function workspaceMatches(manifestWorkspace, ws, workspacePath) {
   if (!manifestWorkspace || typeof manifestWorkspace !== 'object') return false
-  const targetPath = ws.path
-  const targetTitle = ws.title || basename(String(ws.path || ''))
+  const targetPath = workspacePath
+  const targetTitle = ws.title || basename(String(workspacePath || ''))
   if (sameWorkspacePath(manifestWorkspace.path, targetPath)) return true
   if (sameTitle(manifestWorkspace.title, targetTitle)) return true
   return false
@@ -1180,21 +1234,29 @@ function attachmentsForSessions(packAttachments, parsed) {
   return packAttachments.filter((item) => wanted.has(item.hex))
 }
 
-async function describeSyncAction(ctx, persistence, item) {
+async function describeSyncAction(ctx, persistence, item, ws) {
   try {
     const id = item.header.id
     const localInfo = await localStat(persistence, id)
-    if (!localInfo || !localInfo.header) return { action: 'create' }
+    if (!localInfo || !localInfo.header) {
+      const targetEnvironmentId = workspaceEnvironmentId(ws)
+      normalizePackEnvironmentEvents(item.events, targetEnvironmentId)
+      return { action: 'create', environmentId: targetEnvironmentId }
+    }
     const local = await readStoredLog(ctx, persistence, id)
     const localEvents = local.events
-    const packEvents = item.events
+    // Keep a session that already follows another local environment there;
+    // otherwise make the workspace's default explicit. Both planning and
+    // writing use this same target so a normalized pack cannot change action.
+    const targetEnvironmentId = followedEnvironmentId(localEvents) ?? workspaceEnvironmentId(ws)
+    const packEvents = normalizePackEnvironmentEvents(item.events, targetEnvironmentId)
     const common = eventPrefixLength(localEvents, packEvents)
-    if (common === packEvents.length) return { action: 'identical', localInfo }
+    if (common === packEvents.length) return { action: 'identical', localInfo, environmentId: targetEnvironmentId }
     if (common === localEvents.length) {
       if (local.live !== undefined) return { action: 'skip-live', localInfo }
       if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }
       if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) return { action: 'skip-format', localInfo }
-      return { action: 'overwrite', localInfo }
+      return { action: 'overwrite', localInfo, environmentId: targetEnvironmentId }
     }
 
     // Diverged event streams: first check whether one side's *visible*
@@ -1205,13 +1267,13 @@ async function describeSyncAction(ctx, persistence, item) {
     const localKeys = new Set(collectVisibleConversationUnits(localEvents).map(mergeUnitSignature))
     const packKeys = new Set(collectVisibleConversationUnits(packEvents).map(mergeUnitSignature))
     const packContained = packKeys.size > 0 && [...packKeys].every((key) => localKeys.has(key))
-    if (packContained) return { action: 'identical', localInfo }
+    if (packContained) return { action: 'identical', localInfo, environmentId: targetEnvironmentId }
     const localContained = localKeys.size > 0 && [...localKeys].every((key) => packKeys.has(key))
     if (localContained) {
       if (local.live !== undefined) return { action: 'skip-live', localInfo }
       if (typeof localInfo.formatStatus === 'string' && localInfo.formatStatus !== 'current') return { action: 'skip-format', localInfo }
       if (item.header.version !== 4 || (localInfo.header.version !== undefined && localInfo.header.version !== 4)) return { action: 'skip-format', localInfo }
-      return { action: 'overwrite', localInfo }
+      return { action: 'overwrite', localInfo, environmentId: targetEnvironmentId }
     }
 
     if (local.live !== undefined) return { action: 'skip-live', localInfo }
@@ -1222,7 +1284,7 @@ async function describeSyncAction(ctx, persistence, item) {
     }
     // Fail fast during preflight if the two histories cannot be merged safely.
     mergeSessionEvents(localEvents, packEvents)
-    return { action: 'merge', localInfo }
+    return { action: 'merge', localInfo, environmentId: targetEnvironmentId }
   } catch (error) {
     return { action: 'failed', message: messageOf(error) }
   }
@@ -1231,6 +1293,7 @@ async function describeSyncAction(ctx, persistence, item) {
 async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables = []) {
   const persistence = ctx.get('sessionPersistence')
   const sessions = ctx.get('sessions')
+  const workspacePath = workspaceDirectory(ctx, ws)
   const result = { imported: [], overwritten: [], merged: [], identical: [], failures: [], changed: false }
   result.attachmentCount = packAttachments.length
   result.attachmentsImported = 0
@@ -1258,7 +1321,7 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
   // sessions. Import them before the session loop so path rewrites can point
   // at files that already exist locally.
   if (packDeliverables.length > 0) {
-    const deliverableOutcome = await importPackDeliverables(packDeliverables, ws.path, backupsDir())
+    const deliverableOutcome = await importPackDeliverables(packDeliverables, workspacePath, backupsDir())
     result.deliverablesImported = deliverableOutcome.imported
     result.deliverablesOverwritten = deliverableOutcome.overwritten
     result.deliverablesExisting = deliverableOutcome.existing
@@ -1272,7 +1335,7 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
   // Preflight: compare timestamps and pick an action for every session.
   const plan = []
   for (const item of parsed) {
-    const pre = await describeSyncAction(ctx, persistence, item)
+    const pre = await describeSyncAction(ctx, persistence, item, ws)
     plan.push({ ...item, ...pre })
   }
 
@@ -1292,7 +1355,7 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
 
   for (const item of plan) {
     const oldId = item.header.id
-    const rewrites = deliverablePathRewrites(packDeliverables, oldId, ws.path)
+    const rewrites = deliverablePathRewrites(packDeliverables, oldId, workspacePath)
     if (item.action === 'identical') {
       // A session can be textually identical while its recorded deliverable
       // paths still point at the source computer. Re-home those paths once the
@@ -1305,10 +1368,10 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
             const st = await localStat(persistence, oldId)
             const path = st?.location?.path
             if (typeof path !== 'string' || path === '') throw new Error('会话没有可写的日志文件')
-            const newHeader = { ...logicalHeader(physicalHeader(st.header, ws.path)), cwd: ws.path }
+            const newHeader = { ...logicalHeader(physicalHeader(st.header, workspacePath)), cwd: workspacePath }
             const backup = await backupArtifact(path, oldId)
             await writeAtomic(path, encodeStoredLog(path, newHeader, rewritten))
-            const ok = await verifyStored(ctx, persistence, oldId, rewritten.length, { header: physicalHeader(st.header, ws.path), validateMerged: false })
+            const ok = await verifyStored(ctx, persistence, oldId, rewritten.length, { header: physicalHeader(st.header, workspacePath), validateMerged: false })
             if (!ok) {
               await copyFile(backup, path)
               throw new Error('成果文件路径改写后回读校验失败，已恢复原文件')
@@ -1337,11 +1400,12 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
         const path = st?.location?.path
         if (typeof path !== 'string' || path === '') throw new Error('会话没有可合并的日志文件')
         const local = await readStoredLog(ctx, persistence, oldId)
-        const mergedEvents = mergeSessionEvents(local.events, rewriteDeliverablePaths(item.events, rewrites))
+        const packEvents = normalizePackEnvironmentEvents(item.events, item.environmentId)
+        const mergedEvents = mergeSessionEvents(local.events, rewriteDeliverablePaths(packEvents, rewrites))
         if (mergedEvents.length > MAX_EVENTS) throw new Error('合并后的会话事件数超过上限')
-        const physicalValidationHeader = physicalHeader(st.header, ws.path)
+        const physicalValidationHeader = physicalHeader(st.header, workspacePath)
         await validateMergedWithDshIfAvailable(physicalValidationHeader, mergedEvents)
-        const newHeader = { ...logicalHeader(physicalValidationHeader), cwd: ws.path }
+        const newHeader = { ...logicalHeader(physicalValidationHeader), cwd: workspacePath }
         const bytes = encodeStoredLog(path, newHeader, mergedEvents)
         const backup = await backupArtifact(path, oldId)
         await writeAtomic(path, bytes)
@@ -1364,8 +1428,9 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
         const st = await localStat(persistence, oldId)
         const path = st?.location?.path
         if (typeof path !== 'string' || path === '') throw new Error('会话没有可覆盖的日志文件')
-        const newHeader = { ...logicalHeader(physicalHeader(item.header, ws.path)), cwd: ws.path }
-        const rewrittenEvents = rewriteDeliverablePaths(item.events, rewrites)
+        const newHeader = { ...logicalHeader(physicalHeader(item.header, workspacePath)), cwd: workspacePath }
+        const packEvents = normalizePackEnvironmentEvents(item.events, item.environmentId)
+        const rewrittenEvents = rewriteDeliverablePaths(packEvents, rewrites)
         const bytes = encodeStoredLog(path, newHeader, rewrittenEvents)
         const backup = await backupArtifact(path, oldId)
         await writeAtomic(path, bytes)
@@ -1382,8 +1447,9 @@ async function applyPack(ctx, ws, parsed, packAttachments = [], packDeliverables
 
       // create (absent locally) or newid (local newer)
       const targetId = item.action === 'newid' ? idMap.get(oldId) : oldId
-      const header = buildExportHeader(item.header, targetId, ws.path, idMap)
-      const events = rewriteDeliverablePaths(retargetEvents(item.events, oldId, targetId, item.inheritedEventCount), rewrites)
+      const header = buildExportHeader(item.header, targetId, workspacePath, idMap)
+      const packEvents = normalizePackEnvironmentEvents(item.events, item.environmentId)
+      const events = rewriteDeliverablePaths(retargetEvents(packEvents, oldId, targetId, item.inheritedEventCount), rewrites)
       const handle = await persistence.create(header, { inheritedEventCount: item.inheritedEventCount })
       try {
         await appendAll(handle, events)
@@ -1416,6 +1482,7 @@ async function planSyncWorkspace(ctx, sessionId) {
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
   const ws = await resolveWorkspace(ctx, sessionId)
+  const workspacePath = workspaceDirectory(ctx, ws)
   const persistence = ctx.get('sessionPersistence')
   if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
   const deviceId = await ensureDeviceId()
@@ -1451,7 +1518,7 @@ async function planSyncWorkspace(ctx, sessionId) {
       skippedPackages.push({ file, reason: 'own-upload', message: '本机上传的包，跳过' })
       continue
     }
-    if (!workspaceMatches(manifest.workspace, ws)) {
+    if (!workspaceMatches(manifest.workspace, ws, workspacePath)) {
       skippedPackages.push({
         file,
         reason: 'other-workspace',
@@ -1500,7 +1567,7 @@ async function planSyncWorkspace(ctx, sessionId) {
     }
 
     for (const item of parsed) {
-      const pre = await describeSyncAction(ctx, persistence, item)
+      const pre = await describeSyncAction(ctx, persistence, item, ws)
       items.push({
         file,
         id: item.header.id,
@@ -1519,7 +1586,7 @@ async function planSyncWorkspace(ctx, sessionId) {
       })
     }
   }
-  return { ok: true, folder, workspace: { title: ws.title, path: ws.path }, items, skippedPackages }
+  return { ok: true, folder, workspace: { title: ws.title, path: workspacePath }, items, skippedPackages }
 }
 
 async function syncWorkspace(ctx, sessionId, selection) {
@@ -1527,6 +1594,7 @@ async function syncWorkspace(ctx, sessionId, selection) {
   const folder = typeof cfg.folder === 'string' ? cfg.folder.trim() : ''
   if (folder === '') return { ok: false, code: 'no-folder', message: '还没有设置同步文件夹' }
   const ws = await resolveWorkspace(ctx, sessionId)
+  const workspacePath = workspaceDirectory(ctx, ws)
   const persistence = ctx.get('sessionPersistence')
   if (!persistence) return { ok: false, code: 'no-persistence', message: 'sessionPersistence 服务不可用' }
   const deviceId = await ensureDeviceId()
@@ -1553,7 +1621,7 @@ async function syncWorkspace(ctx, sessionId, selection) {
   const report = {
     ok: true,
     folder,
-    workspace: { title: ws.title, path: ws.path },
+    workspace: { title: ws.title, path: workspacePath },
     processed: [],
     skippedPackages: [],
     deleted: 0,
@@ -1584,7 +1652,7 @@ async function syncWorkspace(ctx, sessionId, selection) {
       report.skippedPackages.push({ file, reason: 'own-upload', message: '本机上传的包，跳过' })
       continue
     }
-    if (!workspaceMatches(manifest.workspace, ws)) {
+    if (!workspaceMatches(manifest.workspace, ws, workspacePath)) {
       report.skippedPackages.push({
         file,
         reason: 'other-workspace',
@@ -1723,7 +1791,11 @@ export function apply(ctx) {
       if (req.method === 'GET' && path === `${ROUTE}/status`) {
         const sessionId = url.searchParams.get('sessionId') ?? ''
         let ws
-        try { ws = await resolveWorkspace(ctx, sessionId) } catch (error) {
+        let workspacePath
+        try {
+          ws = await resolveWorkspace(ctx, sessionId)
+          workspacePath = workspaceDirectory(ctx, ws)
+        } catch (error) {
           return sendJson(res, 404, { ok: false, code: 'workspace-not-found', message: messageOf(error) })
         }
         const cfg = await loadConfig()
@@ -1732,7 +1804,7 @@ export function apply(ctx) {
           ok: true,
           folder,
           configured: folder.trim() !== '',
-          workspace: { id: ws.id ?? null, title: ws.title ?? '', path: ws.path ?? '' },
+          workspace: { id: ws.id ?? null, title: ws.title ?? '', path: workspacePath },
         })
       }
 
