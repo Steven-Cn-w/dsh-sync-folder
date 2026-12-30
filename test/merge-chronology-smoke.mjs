@@ -177,4 +177,13 @@ for (const merged of [mergeSessionEvents(localEvents, packEvents), mergeSessionE
 }
 
 assert.throws(() => mergeSessionEvents(localEvents, localEvents), /时间顺序异常/)
+
+// A structurally valid merge must still fail closed when the incoming raw
+// turns would overflow the model window. The tiny contextWindow makes the
+// test independent of any tokenizer.
+const tightPack = JSON.parse(JSON.stringify(packEvents))
+tightPack.push({ type: 'request/context', seq: tightPack.length, time: base + 9000, data: { provider: 'test', model: 'test', contextWindow: 5000 } })
+const hugeLocal = JSON.parse(JSON.stringify(localEvents))
+hugeLocal.find((event) => event.type === 'user/message' && event.data?.id === 'u-B').data.content[0].text = 'x'.repeat(12_000)
+assert.throws(() => mergeSessionEvents(hugeLocal, tightPack), /合并后上下文约 .* tokens，超过模型窗口的安全预算 .*已停止自动合并并保留本机会话/)
 console.log('merge-chronology-smoke: PASS')

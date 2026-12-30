@@ -536,6 +536,48 @@ function surfacePayloadSize(events) {
   return size
 }
 
+/** Model-facing text size, used only as a merge safety estimate. */
+function contentTextCharacters(value) {
+  if (typeof value === 'string') return value.length
+  if (Array.isArray(value)) {
+    let total = 0
+    for (const item of value) total += contentTextCharacters(item)
+    return total
+  }
+  if (!value || typeof value !== 'object') return 0
+  let total = 0
+  for (const key of ['text', 'thinking', 'arguments']) {
+    if (typeof value[key] === 'string') total += value[key].length
+  }
+  if (value.content !== undefined) total += contentTextCharacters(value.content)
+  return total
+}
+
+function surfaceTextCharacters(events) {
+  const visible = finalSurfaceSequences(events)
+  let total = 0
+  for (const seq of visible) {
+    const event = events[seq]
+    if (!event || typeof event.type !== 'string') continue
+    if (event.type === 'user/message' || event.type === 'system/message' || event.type === 'developer/message') {
+      total += contentTextCharacters(event.data?.content ?? event.data?.message?.content)
+    } else if (event.type === 'assistant/message' || event.type === 'tool/result') {
+      total += contentTextCharacters(event.data?.message?.content)
+    }
+  }
+  return total
+}
+
+function mergeContextWindow(events) {
+  let window = 0
+  for (const event of events) {
+    if (event?.type !== 'request/context') continue
+    const value = Number(event.data?.contextWindow)
+    if (Number.isFinite(value) && value >= 1_000) window = value
+  }
+  return window || 1_000_000
+}
+
 /**
  * Units from the other branch that the primary stored log does not already
  * account for. Checking raw append message keys (not only the primary's
@@ -838,6 +880,20 @@ function mergeSessionEvents(localEvents, packEvents) {
   }
   for (let i = 0; i < merged.length; i += 1) merged[i].seq = i
   validateMergedSessionEvents(merged)
+  // Valid event indices are not enough: raw missing turns can still be far
+  // larger than the model window. This happened after the 0.7.2 chronology
+  // fix merged two days of tool output into a healthy compacted branch.
+  // Reserve headroom using a deliberately conservative text/2.5 estimate.
+  // If the merged context cannot fit, fail closed and leave the local log
+  // untouched; the user can compact either branch and retry.
+  const contextWindow = mergeContextWindow(primaryEvents)
+  const maximumCharacters = Math.floor(contextWindow * 2)
+  const mergedCharacters = surfaceTextCharacters(merged)
+  if (mergedCharacters > maximumCharacters) {
+    const estimatedTokens = Math.ceil(mergedCharacters / 2.5)
+    const safeTokens = Math.floor(contextWindow * 0.8)
+    throw new Error(`合并后上下文约 ${estimatedTokens} tokens，超过模型窗口的安全预算 ${safeTokens}（模型窗口 ${contextWindow}）；已停止自动合并并保留本机会话，请先在任一台电脑压缩会话后再同步`)
+  }
   return merged
 }
 
