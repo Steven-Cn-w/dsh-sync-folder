@@ -1,1 +1,56 @@
-ewogICJuYW1lIjogImRzaC1zeW5jLWZvbGRlciIsCiAgInZlcnNpb24iOiAiMC43LjIiLAogICJkZXNjcmlwdGlvbiI6ICJQYWNrIGEgd29ya3NwYWNlJ3MgRFNIIHNlc3Npb25zLCB0aGVpciByZWZlcmVuY2VkIGF0dGFjaG1lbnRzLCBhbmQgb3B0aW9uYWxseSB0aGVpciBwcmVzZW50ZWQgZGVsaXZlcmFibGUgZmlsZXMgaW50byBvbmUgWklQIGluIGEgbG9jYWwgc3luYyBmb2xkZXIgYW5kIGltcG9ydCBwYWNrcyBmcm9tIG90aGVyIGNvbXB1dGVycywgbWVyZ2luZyBkaXZlcmdlZCBoaXN0b3JpZXMgaW50byB0aGUgc2FtZSBzZXNzaW9uIHdoaWxlIHByZXNlcnZpbmcgY29tcGFjdGlvbiBzdGF0ZSBhbmQgdmFsaWRhdGVkIGxpZmVjeWNsZSBldmVudHMuIiwKICAidHlwZSI6ICJtb2R1bGUiLAogICJsaWNlbnNlIjogIk1JVCIsCiAgImF1dGhvciI6ICJTdGV2ZW4tQ24tdyIsCiAgImhvbWVwYWdlIjogImh0dHBzOi8vZ2l0aHViLmNvbS9TdGV2ZW4tQ24tdy9kc2gtc3luYy1mb2xkZXIjcmVhZG1lIiwKICAicmVwb3NpdG9yeSI6IHsKICAgICJ0eXBlIjogImdpdCIsCiAgICAidXJsIjogImdpdCtodHRwczovL2dpdGh1Yi5jb20vU3RldmVuLUNuLXcvZHNoLXN5bmMtZm9sZGVyLmdpdCIKICB9LAogICJidWdzIjogewogICAgInVybCI6ICJodHRwczovL2dpdGh1Yi5jb20vU3RldmVuLUNuLXcvZHNoLXN5bmMtZm9sZGVyL2lzc3VlcyIKICB9LAogICJleHBvcnRzIjogewogICAgIi4iOiAiLi9pbmRleC5qcyIsCiAgICAiLi9jbGllbnQiOiAiLi9jbGllbnQuanMiLAogICAgIi4vbG9jYWxlLyouanNvbiI6ICIuL2xvY2FsZS8qLmpzb24iLAogICAgIi4vaWNvbiI6ICIuL2ljb24uc3ZnIgogIH0sCiAgImZpbGVzIjogWwogICAgImluZGV4LmpzIiwKICAgICJjbGllbnQuanMiLAogICAgImxpYiIsCiAgICAiY29yZGlzLnBhdGNoLnltbCIsCiAgICAibG9jYWxlIiwKICAgICJpY29uLnN2ZyIsCiAgICAiUkVBRE1FLm1kIgogIF0sCiAgImRzaCI6IHsKICAgICJidW5kbGUiOiB7CiAgICAgICJwYXRjaCI6ICIuL2NvcmRpcy5wYXRjaC55bWwiCiAgICB9LAogICAgImNsaWVudCI6IHsKICAgICAgInBsYXRmb3JtIjogIndlYiIsCiAgICAgICJpbW1lZGlhdGVseSI6IHRydWUsCiAgICAgICJpbmplY3QiOiBbCiAgICAgICAgIkBkZWVwc2Vlay1haS9kc2gtY2xpZW50LXVpLWNvbnZlcnNhdGlvbiIsCiAgICAgICAgIkBkZWVwc2Vlay1haS9kc2gtY2xpZW50LXVpLWxheW91dCIsCiAgICAgICAgIkBkZWVwc2Vlay1haS9kc2gtY2xpZW50LWxvY2FsZSIKICAgICAgXQogICAgfQogIH0sCiAgImVuZ2luZXMiOiB7CiAgICAibm9kZSI6ICI+PTIyLjE1LjAiLAogICAgImRzaCI6ICI+PTAuMi4zIDwwLjMuMC0wIHx8ID49MC4zLjAtcmMuNCA8MC40LjAtMCB8fCA+PTAuNC4wLXJjLjEgPDAuNS4wLTAiCiAgfSwKICAia2V5d29yZHMiOiBbCiAgICAiZHNoLXBsdWdpbiIsCiAgICAiZGVlcHNlZWstaGFybmVzcyIsCiAgICAic2Vzc2lvbiIsCiAgICAic3luYyIsCiAgICAiemlwIgogIF0KfQo=
+{
+  "name": "dsh-sync-folder",
+  "version": "0.7.2",
+  "description": "Pack a workspace's DSH sessions, their referenced attachments, and optionally their presented deliverable files into one ZIP in a local sync folder and import packs from other computers, merging diverged histories into the same session while preserving compaction state and validated lifecycle events.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Steven-Cn-w",
+  "homepage": "https://github.com/Steven-Cn-w/dsh-sync-folder#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Steven-Cn-w/dsh-sync-folder.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Steven-Cn-w/dsh-sync-folder/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.15.0",
+    "dsh": ">=0.2.3 <0.3.0-0 || >=0.3.0-rc.4 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "session",
+    "sync",
+    "zip"
+  ]
+}

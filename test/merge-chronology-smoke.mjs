@@ -1,1 +1,180 @@
-aW1wb3J0IGFzc2VydCBmcm9tICdub2RlOmFzc2VydC9zdHJpY3QnCmltcG9ydCB7IG1lcmdlU2Vzc2lvbkV2ZW50cywgdmFsaWRhdGVNZXJnZWRTZXNzaW9uRXZlbnRzLCBpbnNwZWN0TWVyZ2VDYW5kaWRhdGVzIH0gZnJvbSAnLi4vaW5kZXguanMnCgovLyBSZWdyZXNzaW9uIGZvciB0aGUgMjAyNi0xMi0zMCBpbmNpZGVudDogYSByZXBhaXJlZCBzZXNzaW9uIGhhZCBjb21wbGV0ZWQKLy8gYnJhbmNoZXMgYXBwZW5kZWQgaW4gdGhlIHdyb25nIGNocm9ub2xvZ2ljYWwgb3JkZXIgKG5ld2VyIHR1cm5zLCB0aGVuIGFuCi8vIG9sZGVyIGNvbXB1dGVyJ3MgYnJhbmNoLCB0aGVuIG9sZCByZWJ1aWx0IHR1cm5zKS4gTWVyZ2luZyBmcm9tIHRoYXQgZGFtYWdlZAovLyBiYXNlIGtlcHQgcmUtYXBwZW5kaW5nIGFuZCBkcm9wcGluZyBjb21wYWN0aW9uLiBUaGUgbWVyZ2UgbXVzdCBwcmVmZXIgdGhlCi8vIGhlYWx0aHkgYnJhbmNoLCBpbnNlcnQgdGhlIG1pc3NpbmcgYnJhbmNoIGF0IGl0cyByZWFsIHBvc2l0aW9uLCBhbmQgcmVidWlsZAovLyBvbmx5IHRoZSBoZWFsdGh5IHByaW1hcnkncyBsYXRlciBzdWZmaXguCgpjb25zdCBiYXNlID0gMV84MDBfMDAwXzAwMF8wMDAKY29uc3QgcmVudW1iZXIgPSAoZXZlbnRzKSA9PiBldmVudHMubWFwKChldmVudCwgc2VxKSA9PiAoeyAuLi5ldmVudCwgc2VxIH0pKQoKZnVuY3Rpb24gbWFrZVR1cm4odHVybiwgbWVzc2FnZXMsIHN0YXJ0QXQpIHsKICBjb25zdCBvdXQgPSBbXQogIGxldCB0aW1lID0gc3RhcnRBdAogIG91dC5wdXNoKHsgdHlwZTogJ3R1cm4vc3RhcnQnLCBzZXE6IDAsIHRpbWUsIGRhdGE6IHsgdHVybiB9IH0pCiAgb3V0LnB1c2goeyB0eXBlOiAnc3RlcC9zdGFydCcsIHNlcTogMCwgdGltZSwgZGF0YTogeyB0dXJuLCBzdGVwOiAxIH0gfSkKICBtZXNzYWdlcy5mb3JFYWNoKChtZXNzYWdlLCBpbmRleCkgPT4gewogICAgdGltZSArPSAxCiAgICBpZiAobWVzc2FnZS5yb2xlID09PSAndXNlcicpIHsKICAgICAgb3V0LnB1c2goewogICAgICAgIHR5cGU6ICd1c2VyL21lc3NhZ2UnLCBzZXE6IDAsIHRpbWUsIHN1cmZhY2VPcDogJ2FwcGVuZCcsCiAgICAgICAgZGF0YTogeyBjb250ZW50OiBbeyB0eXBlOiAndGV4dCcsIHRleHQ6IG1lc3NhZ2UudGV4dCB9XSwgcm9sZTogJ3VzZXInLCBzb3VyY2U6IHsga2luZDogJ3VzZXInIH0sIGlkOiBtZXNzYWdlLmlkIH0sCiAgICAgIH0pCiAgICB9IGVsc2UgaWYgKG1lc3NhZ2Uucm9sZSA9PT0gJ2Fzc2lzdGFudCcpIHsKICAgICAgb3V0LnB1c2goewogICAgICAgIHR5cGU6ICdhc3Npc3RhbnQvbWVzc2FnZScsIHNlcTogMCwgdGltZSwgc3VyZmFjZU9wOiAnYXBwZW5kJywKICAgICAgICBkYXRhOiB7CiAgICAgICAgICB0dXJuLCBzdGVwOiAxLCB1c2FnZTogeyBpbnB1dFRva2VuczogMSwgb3V0cHV0VG9rZW5zOiAxLCB0b3RhbFRva2VuczogMiB9LCBzdHJlYW06IFtdLAogICAgICAgICAgbWVzc2FnZTogewogICAgICAgICAgICByb2xlOiAnYXNzaXN0YW50JywgaWQ6IGBtc2ctJHttZXNzYWdlLmlkID8/IG1lc3NhZ2UudGV4dH0tJHtpbmRleH1gLAogICAgICAgICAgICBjb250ZW50OiBbeyB0eXBlOiAndGV4dCcsIHRleHQ6IG1lc3NhZ2UudGV4dCB9XSwKICAgICAgICAgICAgc291cmNlOiB7IGtpbmQ6ICdtb2RlbCcsIHByb3ZpZGVyOiAndGVzdCcsIG1vZGVsOiAndGVzdCcgfSwKICAgICAgICAgIH0sCiAgICAgICAgfSwKICAgICAgfSkKICAgIH0gZWxzZSBpZiAobWVzc2FnZS5yb2xlID09PSAndG9vbC1jYWxsJykgewogICAgICBvdXQucHVzaCh7CiAgICAgICAgdHlwZTogJ2Fzc2lzdGFudC9tZXNzYWdlJywgc2VxOiAwLCB0aW1lLCBzdXJmYWNlT3A6ICdhcHBlbmQnLAogICAgICAgIGRhdGE6IHsKICAgICAgICAgIHR1cm4sIHN0ZXA6IDEsIHVzYWdlOiB7IGlucHV0VG9rZW5zOiAxLCBvdXRwdXRUb2tlbnM6IDEsIHRvdGFsVG9rZW5zOiAyIH0sIHN0cmVhbTogW10sCiAgICAgICAgICBtZXNzYWdlOiB7CiAgICAgICAgICAgIHJvbGU6ICdhc3Npc3RhbnQnLCBpZDogYG1zZy10b29sLSR7bWVzc2FnZS5pZH1gLCBjb250ZW50OiBbeyB0eXBlOiAndG9vbC1jYWxsJywgaWQ6IG1lc3NhZ2UuaWQsIG5hbWU6ICdkdW1teV90b29sJywgYXJndW1lbnRzOiAne30nIH1dLAogICAgICAgICAgICBzb3VyY2U6IHsga2luZDogJ21vZGVsJywgcHJvdmlkZXI6ICd0ZXN0JywgbW9kZWw6ICd0ZXN0JyB9LAogICAgICAgICAgfSwKICAgICAgICB9LAogICAgICB9KQogICAgICBvdXQucHVzaCh7IHR5cGU6ICd0b29sL2NhbGwnLCBzZXE6IDAsIHRpbWUsIGRhdGE6IHsgdHVybiwgc3RlcDogMSwgY2FsbElkOiBtZXNzYWdlLmlkLCBuYW1lOiAnZHVtbXlfdG9vbCcsIGFyZ3VtZW50czogJ3t9JyB9IH0pCiAgICB9IGVsc2UgaWYgKG1lc3NhZ2Uucm9sZSA9PT0gJ3Rvb2wtcmVzdWx0JykgewogICAgICBvdXQucHVzaCh7CiAgICAgICAgdHlwZTogJ3Rvb2wvcmVzdWx0Jywgc2VxOiAwLCB0aW1lLCBzdXJmYWNlT3A6ICdhcHBlbmQnLAogICAgICAgIGRhdGE6IHsKICAgICAgICAgIHR1cm4sIHN0ZXA6IDEsCiAgICAgICAgICBtZXNzYWdlOiB7CiAgICAgICAgICAgIHJvbGU6ICd0b29sJywgaWQ6IGBtc2ctcmVzdWx0LSR7bWVzc2FnZS5pZH1gLCB0b29sQ2FsbElkOiBtZXNzYWdlLmlkLCBzb3VyY2U6IHsga2luZDogJ3Rvb2wnLCBjYWxsSWQ6IG1lc3NhZ2UuaWQgfSwKICAgICAgICAgICAgY29udGVudDogW3sgdHlwZTogJ3RleHQnLCB0ZXh0OiBtZXNzYWdlLnRleHQgPz8gJ29rJyB9XSwKICAgICAgICAgIH0sCiAgICAgICAgfSwKICAgICAgfSkKICAgIH0KICB9KQogIG91dC5wdXNoKHsgdHlwZTogJ3N0ZXAvZW5kJywgc2VxOiAwLCB0aW1lOiB0aW1lICsgMSwgZGF0YTogeyB0dXJuLCBzdGVwOiAxIH0gfSkKICBvdXQucHVzaCh7IHR5cGU6ICd0dXJuL2VuZCcsIHNlcTogMCwgdGltZTogdGltZSArIDEsIGRhdGE6IHsgdHVybiwgcmVhc29uOiB7IGtpbmQ6ICdjb21wbGV0ZWQnIH0gfSB9KQogIHJldHVybiBvdXQKfQoKY29uc3Qgc3BlY3MgPSB7CiAgcHJlZml4OiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdwcmVmaXgtdXNlcicsIGlkOiAndS1wcmVmaXgnIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdwcmVmaXgtYXNzaXN0YW50JywgaWQ6ICdhLXByZWZpeCcgfV0sIHN0YXJ0QXQ6IGJhc2UgKyAxMDAwIH0sCiAgaGlkZGVuT2xkOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdoaWRkZW4tb2xkLXVzZXInLCBpZDogJ3Utb2xkJyB9LCB7IHJvbGU6ICdhc3Npc3RhbnQnLCB0ZXh0OiAnaGlkZGVuLW9sZC1hc3Npc3RhbnQnLCBpZDogJ2Etb2xkJyB9XSwgc3RhcnRBdDogYmFzZSArIDIwMDAgfSwKICBDOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdDLXJlYnVpbHQtb2xkJywgaWQ6ICd1LUMnIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdDLWFuc3dlcicsIGlkOiAnYS1DJyB9XSwgc3RhcnRBdDogYmFzZSArIDMwMDAgfSwKICBCOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdCLW90aGVyLWNvbXB1dGVyJywgaWQ6ICd1LUInIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdCLWFuc3dlcicsIGlkOiAnYS1CJyB9XSwgc3RhcnRBdDogYmFzZSArIDQwMDAgfSwKICBBOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdBLWRlYzMwLWVhcmx5JywgaWQ6ICd1LUEnIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdBLWFuc3dlcicsIGlkOiAnYS1BJyB9XSwgc3RhcnRBdDogYmFzZSArIDUwMDAgfSwKICBEOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdELWRlYzMwLW1pZCcsIGlkOiAndS1EJyB9LCB7IHJvbGU6ICdhc3Npc3RhbnQnLCB0ZXh0OiAnRC1hbnN3ZXInLCBpZDogJ2EtRCcgfV0sIHN0YXJ0QXQ6IGJhc2UgKyA2MDAwIH0sCiAgRTE6IHsgbWVzc2FnZXM6IFt7IHJvbGU6ICd1c2VyJywgdGV4dDogJ0UxLWRlYzMwLWxhdGUnLCBpZDogJ3UtRTEnIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdFMS1hbnN3ZXInLCBpZDogJ2EtRTEnIH1dLCBzdGFydEF0OiBiYXNlICsgNzAwMCB9LAogIEUyOiB7IG1lc3NhZ2VzOiBbeyByb2xlOiAndXNlcicsIHRleHQ6ICdFMi1kZWMzMC1sYXRlc3QnLCBpZDogJ3UtRTInIH0sIHsgcm9sZTogJ2Fzc2lzdGFudCcsIHRleHQ6ICdFMi1hbnN3ZXInLCBpZDogJ2EtRTInIH1dLCBzdGFydEF0OiBiYXNlICsgODAwMCB9LAp9CmNvbnN0IHR1cm5Vbml0ID0gKG5hbWUsIHR1cm4pID0+IG1ha2VUdXJuKHR1cm4sIHNwZWNzW25hbWVdLm1lc3NhZ2VzLCBzcGVjc1tuYW1lXS5zdGFydEF0KQoKY29uc3QgdGl0bGVBdCA9ICh0aW1lLCB0aXRsZSwgbWVzc2FnZVNlcXMgPSBbXSkgPT4gKHsKICB0eXBlOiAnc2Vzc2lvbi90aXRsZScsIHNlcTogMCwgdGltZSwgZGF0YTogeyB0aXRsZSwgbWVzc2FnZVNlcXMsIHNvdXJjZTogbWVzc2FnZVNlcXMubGVuZ3RoID4gMCA/IHsga2luZDogJ3Byb3ZpZGVyJywgcHJvdmlkZXI6ICd0ZXN0JyB9IDogeyBraW5kOiAndXNlcicgfSB9LAp9KQoKLy8gU2hhcmVkIGNvbXBhY3RlZCBwcmVmaXg6IG9sZCByYXcgdHVybiB3YXMgYWxyZWFkeSBzaGFkb3dlZCBieSB0aGUgY2hlY2twb2ludC4KY29uc3QgcHJlZml4UmF3ID0gcmVudW1iZXIoWwogIHRpdGxlQXQoYmFzZSArIDkwMCwgJ+aXp+agh+mimCcpLAogIC4uLnR1cm5Vbml0KCdwcmVmaXgnLCAxKSwKICAuLi50dXJuVW5pdCgnaGlkZGVuT2xkJywgMiksCl0pCmNvbnN0IG9sZFVzZXJTZXEgPSBwcmVmaXhSYXcuZmluZEluZGV4KChldmVudCkgPT4gZXZlbnQudHlwZSA9PT0gJ3VzZXIvbWVzc2FnZScgJiYgZXZlbnQuZGF0YS5pZCA9PT0gJ3Utb2xkJykKY29uc3Qgb2xkQXNzaXN0YW50U2VxID0gcHJlZml4UmF3LmZpbmRJbmRleCgoZXZlbnQpID0+IGV2ZW50LnR5cGUgPT09ICdhc3Npc3RhbnQvbWVzc2FnZScgJiYgZXZlbnQuZGF0YS5tZXNzYWdlLmlkID09PSAnbXNnLWEtb2xkLTEnKQpjb25zdCBjaGVja3BvaW50ID0gewogIHR5cGU6ICd1c2VyL21lc3NhZ2UnLCBzZXE6IDAsIHRpbWU6IGJhc2UgKyAyNTAwLAogIHN1cmZhY2VPcDogeyBvcDogJ3JlcGxhY2UnLCBzdGFydFNlcTogb2xkVXNlclNlcSwgZW5kU2VxOiBvbGRBc3Npc3RhbnRTZXEgfSwKICBkYXRhOiB7CiAgICByb2xlOiAndXNlcicsIGlkOiAnY29tcGFjdC1jaGVja3BvaW50LWMxJywgc291cmNlOiB7IGtpbmQ6ICdjb21wYWN0LWNoZWNrcG9pbnQnLCBjb21wYWN0aW9uSWQ6ICdjMScgfSwKICAgIGNvbnRlbnQ6IFt7IHR5cGU6ICd0ZXh0JywgdGV4dDogJ1NIQURPV0VEIEhJU1RPUlkgU1VNTUFSWScgfV0sCiAgfSwKfQpjb25zdCBzdW1tYXJ5ID0geyB0eXBlOiAnY29tcGFjdGlvbi9zdW1tYXJ5Jywgc2VxOiAwLCB0aW1lOiBiYXNlICsgMjYwMCwgZGF0YTogeyBjb21wYWN0aW9uSWQ6ICdjMScsIHN1bW1hcnk6ICdTSEFET1dFRCBISVNUT1JZIFNVTU1BUlknIH0gfQoKLy8gSGVhbHRoeSBiYWNrdXA6IGNvbXBhY3RlZCBwcmVmaXgsIHRoZW4gQyAtPiBBIC0+IEQgLT4gRS4gUmF3IHR1cm4gbnVtYmVycwovLyByZW1haW4gY29udGlndW91cyBldmVuIHRob3VnaCBDIHdhcyBvcmlnaW5hbGx5IHJlYnVpbHQgZnJvbSBvbGQgdHVybnMuCmNvbnN0IHBhY2tFdmVudHMgPSByZW51bWJlcihbCiAgLi4ucHJlZml4UmF3LAogIGNoZWNrcG9pbnQsCiAgc3VtbWFyeSwKICAuLi50dXJuVW5pdCgnQycsIDMpLAogIC4uLnR1cm5Vbml0KCdBJywgNCksCiAgLi4udHVyblVuaXQoJ0QnLCA1KSwKICAuLi50dXJuVW5pdCgnRTEnLCA2KSwKICAuLi50dXJuVW5pdCgnRTInLCA3KSwKXSkKY29uc3QgZTFTZXEgPSBwYWNrRXZlbnRzLmZpbmRJbmRleCgoZXZlbnQpID0+IGV2ZW50LnR5cGUgPT09ICd1c2VyL21lc3NhZ2UnICYmIGV2ZW50LmRhdGEuaWQgPT09ICd1LUUxJykKcGFja0V2ZW50cy5wdXNoKHsgLi4udGl0bGVBdChiYXNlICsgODEwMCwgJ+S/ruWkjeWQjueahOacgOaWsOagh+mimCcsIFtlMVNlcV0pIH0pCnBhY2tFdmVudHMuZm9yRWFjaCgoZXZlbnQsIHNlcSkgPT4geyBldmVudC5zZXEgPSBzZXEgfSkKCi8vIERhbWFnZWQgbG9jYWwgY29weTogdGhlIHNhbWUgaGVhbHRoeSB1bml0cyB3ZXJlIGFwcGVuZGVkIGFmdGVyIGEgZGlmZmVyZW50Ci8vIGJyYW5jaCBpbiB0aGUgd3Jvbmcgb3JkZXI6IEEoNTAwMCkgLT4gQig0MDAwKSAtPiBDKDMwMDApIC0+IEQgLT4gRS4KY29uc3QgbG9jYWxFdmVudHMgPSByZW51bWJlcihbCiAgLi4ucHJlZml4UmF3LAogIGNoZWNrcG9pbnQsCiAgc3VtbWFyeSwKICAuLi50dXJuVW5pdCgnQScsIDMpLAogIC4uLnR1cm5Vbml0KCdCJywgNCksCiAgLi4udHVyblVuaXQoJ0MnLCA1KSwKICAuLi50dXJuVW5pdCgnRCcsIDYpLAogIC4uLnR1cm5Vbml0KCdFMScsIDcpLAogIC4uLnR1cm5Vbml0KCdFMicsIDgpLApdKQoKZnVuY3Rpb24gZmluYWxTdXJmYWNlKGV2ZW50cykgewogIGNvbnN0IHN1cmZhY2UgPSBbXQogIGZvciAoY29uc3QgZXZlbnQgb2YgZXZlbnRzKSB7CiAgICBjb25zdCBvcCA9IGV2ZW50Py5zdXJmYWNlT3AKICAgIGlmIChvcCA9PT0gJ2FwcGVuZCcpIHN1cmZhY2UucHVzaChldmVudC5zZXEpCiAgICBlbHNlIGlmIChvcCAmJiB0eXBlb2Ygb3AgPT09ICdvYmplY3QnICYmIG9wLm9wID09PSAncmVwbGFjZScpIHsKICAgICAgY29uc3QgZmlyc3QgPSBzdXJmYWNlLmluZGV4T2Yob3Auc3RhcnRTZXEpCiAgICAgIGNvbnN0IGxhc3QgPSBzdXJmYWNlLmluZGV4T2Yob3AuZW5kU2VxKQogICAgICBpZiAoZmlyc3QgPCAwIHx8IGxhc3QgPCBmaXJzdCkgdGhyb3cgbmV3IEVycm9yKGBiYWQgc3VyZmFjZSByZXBsYWNlIGF0IHNlcSAke2V2ZW50LnNlcX1gKQogICAgICBzdXJmYWNlLnNwbGljZShmaXJzdCwgbGFzdCAtIGZpcnN0ICsgMSwgZXZlbnQuc2VxKQogICAgfQogIH0KICByZXR1cm4gc3VyZmFjZQp9CmZ1bmN0aW9uIHZpc2libGVSZWFsVXNlcnMoZXZlbnRzKSB7CiAgcmV0dXJuIGZpbmFsU3VyZmFjZShldmVudHMpLm1hcCgoc2VxKSA9PiBldmVudHNbc2VxXSkKICAgIC5maWx0ZXIoKGV2ZW50KSA9PiBldmVudC50eXBlID09PSAndXNlci9tZXNzYWdlJyAmJiAoZXZlbnQuZGF0YT8uc291cmNlPy5raW5kID09PSB1bmRlZmluZWQgfHwgZXZlbnQuZGF0YS5zb3VyY2Uua2luZCA9PT0gJ3VzZXInKSkKfQoKY29uc3QgY2FuZGlkYXRlcyA9IGluc3BlY3RNZXJnZUNhbmRpZGF0ZXMobG9jYWxFdmVudHMsIHBhY2tFdmVudHMpCmFzc2VydC5lcXVhbChjYW5kaWRhdGVzLmxvY2FsLnVuaXRzID4gY2FuZGlkYXRlcy5wYWNrLnVuaXRzLCB0cnVlKQphc3NlcnQuZXF1YWwoY2FuZGlkYXRlcy5wYWNrLmNocm9ub2xvZ3lJc3N1ZXMsIDApCmFzc2VydC5vayhjYW5kaWRhdGVzLmxvY2FsLmNocm9ub2xvZ3lJc3N1ZXMgPiAwLCAnZGFtYWdlZCBiYXNlIGlzIGRldGVjdGVkIGFzIG91dCBvZiBvcmRlcicpCmFzc2VydC5lcXVhbChjYW5kaWRhdGVzLnBhY2subWlzc2luZywgMSwgJ29ubHkgdGhlIGFic2VudCBCIHR1cm4gaXMgbWlzc2luZyBmcm9tIHRoZSBoZWFsdGh5IGJhY2t1cCcpCmFzc2VydC5lcXVhbChjYW5kaWRhdGVzLnBhY2subWlzc2luZ1VuaXRzLmxlbmd0aCwgMSkKYXNzZXJ0LmVxdWFsKGNhbmRpZGF0ZXMucGFjay5taXNzaW5nVW5pdHNbMF0udGV4dCwgJ0Itb3RoZXItY29tcHV0ZXInKQoKZm9yIChjb25zdCBtZXJnZWQgb2YgW21lcmdlU2Vzc2lvbkV2ZW50cyhsb2NhbEV2ZW50cywgcGFja0V2ZW50cyksIG1lcmdlU2Vzc2lvbkV2ZW50cyhwYWNrRXZlbnRzLCBsb2NhbEV2ZW50cyldKSB7CiAgYXNzZXJ0LmVxdWFsKHZhbGlkYXRlTWVyZ2VkU2Vzc2lvbkV2ZW50cyhtZXJnZWQpLCB0cnVlKQogIGFzc2VydC5kZWVwRXF1YWwodmlzaWJsZVJlYWxVc2VycyhtZXJnZWQpLm1hcCgoZXZlbnQpID0+IGV2ZW50LmRhdGEuY29udGVudFswXS50ZXh0KSwgWwogICAgJ3ByZWZpeC11c2VyJywgJ0MtcmVidWlsdC1vbGQnLCAnQi1vdGhlci1jb21wdXRlcicsICdBLWRlYzMwLWVhcmx5JywgJ0QtZGVjMzAtbWlkJywgJ0UxLWRlYzMwLWxhdGUnLCAnRTItZGVjMzAtbGF0ZXN0JywKICBdKQogIGNvbnN0IHZpc2libGUgPSB2aXNpYmxlUmVhbFVzZXJzKG1lcmdlZCkKICBhc3NlcnQuZXF1YWwodmlzaWJsZS5zb21lKChldmVudCkgPT4gZXZlbnQuZGF0YS5jb250ZW50WzBdLnRleHQuc3RhcnRzV2l0aCgnaGlkZGVuLW9sZCcpKSwgZmFsc2UsICdjb21wYWN0ZWQgcmF3IGhpc3Rvcnkgc3RheXMgc2hhZG93ZWQnKQogIGZvciAobGV0IGkgPSAxOyBpIDwgdmlzaWJsZS5sZW5ndGg7IGkgKz0gMSkgYXNzZXJ0Lm9rKHZpc2libGVbaV0udGltZSA+IHZpc2libGVbaSAtIDFdLnRpbWUsICd2aXNpYmxlIHR1cm5zIGFyZSBjaHJvbm9sb2dpY2FsJykKICBhc3NlcnQuZXF1YWwobWVyZ2VkLmZpbHRlcigoZXZlbnQpID0+IGV2ZW50LnR5cGUgPT09ICdjb21wYWN0aW9uL3N1bW1hcnknKS5sZW5ndGgsIDEsICdjb21wYWN0aW9uIHN1bW1hcnkgc3Vydml2ZXMgc3VmZml4IHJlYnVpbGQnKQogIGFzc2VydC5lcXVhbChtZXJnZWQuZmlsdGVyKChldmVudCkgPT4gZXZlbnQudHlwZSA9PT0gJ3VzZXIvbWVzc2FnZScgJiYgZXZlbnQuZGF0YT8uc291cmNlPy5raW5kID09PSAnY29tcGFjdC1jaGVja3BvaW50JykubGVuZ3RoLCAxKQogIGFzc2VydC5kZWVwRXF1YWwobWVyZ2VkLmZpbHRlcigoZXZlbnQpID0+IGV2ZW50LnR5cGUgPT09ICd0dXJuL3N0YXJ0JykubWFwKChldmVudCkgPT4gZXZlbnQuZGF0YS50dXJuKSwgWzEsIDIsIDMsIDQsIDUsIDYsIDcsIDhdKQogIGNvbnN0IHR1cm5zID0gbWVyZ2VkLmZpbHRlcigoZXZlbnQpID0+IGV2ZW50LnR5cGUgPT09ICd0dXJuL3N0YXJ0JykKICBmb3IgKGxldCBpID0gMTsgaSA8IHR1cm5zLmxlbmd0aDsgaSArPSAxKSBhc3NlcnQub2sodHVybnNbaV0udGltZSA+PSB0dXJuc1tpIC0gMV0udGltZSwgJ3JhdyBzdG9yZWQgdHVybiBvcmRlciBpcyBjaHJvbm9sb2dpY2FsJykKICBjb25zdCB0aXRsZSA9IG1lcmdlZC5maWx0ZXIoKGV2ZW50KSA9PiBldmVudC50eXBlID09PSAnc2Vzc2lvbi90aXRsZScpLmF0KC0xKQogIGFzc2VydC5lcXVhbCh0aXRsZS5kYXRhLnRpdGxlLCAn5L+u5aSN5ZCO55qE5pyA5paw5qCH6aKYJykKICBhc3NlcnQuZXF1YWwodGl0bGUuZGF0YS5tZXNzYWdlU2Vxcy5sZW5ndGgsIDEpCiAgYXNzZXJ0LmVxdWFsKG1lcmdlZFt0aXRsZS5kYXRhLm1lc3NhZ2VTZXFzWzBdXS5kYXRhLmlkLCAndS1FMScsICdyZWJ1aWx0IHN1ZmZpeCB0aXRsZSByZWZlcmVuY2UgaXMgcmVtYXBwZWQnKQogIGFzc2VydC5lcXVhbChtZXJnZWRbdGl0bGUuZGF0YS5tZXNzYWdlU2Vxc1swXV0uZGF0YS5jb250ZW50WzBdLnRleHQsICdFMS1kZWMzMC1sYXRlJykKfQoKYXNzZXJ0LnRocm93cygoKSA9PiBtZXJnZVNlc3Npb25FdmVudHMobG9jYWxFdmVudHMsIGxvY2FsRXZlbnRzKSwgL+aXtumXtOmhuuW6j+W8guW4uC8pCmNvbnNvbGUubG9nKCdtZXJnZS1jaHJvbm9sb2d5LXNtb2tlOiBQQVNTJykK
+import assert from 'node:assert/strict'
+import { mergeSessionEvents, validateMergedSessionEvents, inspectMergeCandidates } from '../index.js'
+
+// Regression for the 2026-12-30 incident: a repaired session had completed
+// branches appended in the wrong chronological order (newer turns, then an
+// older computer's branch, then old rebuilt turns). Merging from that damaged
+// base kept re-appending and dropping compaction. The merge must prefer the
+// healthy branch, insert the missing branch at its real position, and rebuild
+// only the healthy primary's later suffix.
+
+const base = 1_800_000_000_000
+const renumber = (events) => events.map((event, seq) => ({ ...event, seq }))
+
+function makeTurn(turn, messages, startAt) {
+  const out = []
+  let time = startAt
+  out.push({ type: 'turn/start', seq: 0, time, data: { turn } })
+  out.push({ type: 'step/start', seq: 0, time, data: { turn, step: 1 } })
+  messages.forEach((message, index) => {
+    time += 1
+    if (message.role === 'user') {
+      out.push({
+        type: 'user/message', seq: 0, time, surfaceOp: 'append',
+        data: { content: [{ type: 'text', text: message.text }], role: 'user', source: { kind: 'user' }, id: message.id },
+      })
+    } else if (message.role === 'assistant') {
+      out.push({
+        type: 'assistant/message', seq: 0, time, surfaceOp: 'append',
+        data: {
+          turn, step: 1, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, stream: [],
+          message: {
+            role: 'assistant', id: `msg-${message.id ?? message.text}-${index}`,
+            content: [{ type: 'text', text: message.text }],
+            source: { kind: 'model', provider: 'test', model: 'test' },
+          },
+        },
+      })
+    } else if (message.role === 'tool-call') {
+      out.push({
+        type: 'assistant/message', seq: 0, time, surfaceOp: 'append',
+        data: {
+          turn, step: 1, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }, stream: [],
+          message: {
+            role: 'assistant', id: `msg-tool-${message.id}`, content: [{ type: 'tool-call', id: message.id, name: 'dummy_tool', arguments: '{}' }],
+            source: { kind: 'model', provider: 'test', model: 'test' },
+          },
+        },
+      })
+      out.push({ type: 'tool/call', seq: 0, time, data: { turn, step: 1, callId: message.id, name: 'dummy_tool', arguments: '{}' } })
+    } else if (message.role === 'tool-result') {
+      out.push({
+        type: 'tool/result', seq: 0, time, surfaceOp: 'append',
+        data: {
+          turn, step: 1,
+          message: {
+            role: 'tool', id: `msg-result-${message.id}`, toolCallId: message.id, source: { kind: 'tool', callId: message.id },
+            content: [{ type: 'text', text: message.text ?? 'ok' }],
+          },
+        },
+      })
+    }
+  })
+  out.push({ type: 'step/end', seq: 0, time: time + 1, data: { turn, step: 1 } })
+  out.push({ type: 'turn/end', seq: 0, time: time + 1, data: { turn, reason: { kind: 'completed' } } })
+  return out
+}
+
+const specs = {
+  prefix: { messages: [{ role: 'user', text: 'prefix-user', id: 'u-prefix' }, { role: 'assistant', text: 'prefix-assistant', id: 'a-prefix' }], startAt: base + 1000 },
+  hiddenOld: { messages: [{ role: 'user', text: 'hidden-old-user', id: 'u-old' }, { role: 'assistant', text: 'hidden-old-assistant', id: 'a-old' }], startAt: base + 2000 },
+  C: { messages: [{ role: 'user', text: 'C-rebuilt-old', id: 'u-C' }, { role: 'assistant', text: 'C-answer', id: 'a-C' }], startAt: base + 3000 },
+  B: { messages: [{ role: 'user', text: 'B-other-computer', id: 'u-B' }, { role: 'assistant', text: 'B-answer', id: 'a-B' }], startAt: base + 4000 },
+  A: { messages: [{ role: 'user', text: 'A-dec30-early', id: 'u-A' }, { role: 'assistant', text: 'A-answer', id: 'a-A' }], startAt: base + 5000 },
+  D: { messages: [{ role: 'user', text: 'D-dec30-mid', id: 'u-D' }, { role: 'assistant', text: 'D-answer', id: 'a-D' }], startAt: base + 6000 },
+  E1: { messages: [{ role: 'user', text: 'E1-dec30-late', id: 'u-E1' }, { role: 'assistant', text: 'E1-answer', id: 'a-E1' }], startAt: base + 7000 },
+  E2: { messages: [{ role: 'user', text: 'E2-dec30-latest', id: 'u-E2' }, { role: 'assistant', text: 'E2-answer', id: 'a-E2' }], startAt: base + 8000 },
+}
+const turnUnit = (name, turn) => makeTurn(turn, specs[name].messages, specs[name].startAt)
+
+const titleAt = (time, title, messageSeqs = []) => ({
+  type: 'session/title', seq: 0, time, data: { title, messageSeqs, source: messageSeqs.length > 0 ? { kind: 'provider', provider: 'test' } : { kind: 'user' } },
+})
+
+// Shared compacted prefix: old raw turn was already shadowed by the checkpoint.
+const prefixRaw = renumber([
+  titleAt(base + 900, '旧标题'),
+  ...turnUnit('prefix', 1),
+  ...turnUnit('hiddenOld', 2),
+])
+const oldUserSeq = prefixRaw.findIndex((event) => event.type === 'user/message' && event.data.id === 'u-old')
+const oldAssistantSeq = prefixRaw.findIndex((event) => event.type === 'assistant/message' && event.data.message.id === 'msg-a-old-1')
+const checkpoint = {
+  type: 'user/message', seq: 0, time: base + 2500,
+  surfaceOp: { op: 'replace', startSeq: oldUserSeq, endSeq: oldAssistantSeq },
+  data: {
+    role: 'user', id: 'compact-checkpoint-c1', source: { kind: 'compact-checkpoint', compactionId: 'c1' },
+    content: [{ type: 'text', text: 'SHADOWED HISTORY SUMMARY' }],
+  },
+}
+const summary = { type: 'compaction/summary', seq: 0, time: base + 2600, data: { compactionId: 'c1', summary: 'SHADOWED HISTORY SUMMARY' } }
+
+// Healthy backup: compacted prefix, then C -> A -> D -> E. Raw turn numbers
+// remain contiguous even though C was originally rebuilt from old turns.
+const packEvents = renumber([
+  ...prefixRaw,
+  checkpoint,
+  summary,
+  ...turnUnit('C', 3),
+  ...turnUnit('A', 4),
+  ...turnUnit('D', 5),
+  ...turnUnit('E1', 6),
+  ...turnUnit('E2', 7),
+])
+const e1Seq = packEvents.findIndex((event) => event.type === 'user/message' && event.data.id === 'u-E1')
+packEvents.push({ ...titleAt(base + 8100, '修复后的最新标题', [e1Seq]) })
+packEvents.forEach((event, seq) => { event.seq = seq })
+
+// Damaged local copy: the same healthy units were appended after a different
+// branch in the wrong order: A(5000) -> B(4000) -> C(3000) -> D -> E.
+const localEvents = renumber([
+  ...prefixRaw,
+  checkpoint,
+  summary,
+  ...turnUnit('A', 3),
+  ...turnUnit('B', 4),
+  ...turnUnit('C', 5),
+  ...turnUnit('D', 6),
+  ...turnUnit('E1', 7),
+  ...turnUnit('E2', 8),
+])
+
+function finalSurface(events) {
+  const surface = []
+  for (const event of events) {
+    const op = event?.surfaceOp
+    if (op === 'append') surface.push(event.seq)
+    else if (op && typeof op === 'object' && op.op === 'replace') {
+      const first = surface.indexOf(op.startSeq)
+      const last = surface.indexOf(op.endSeq)
+      if (first < 0 || last < first) throw new Error(`bad surface replace at seq ${event.seq}`)
+      surface.splice(first, last - first + 1, event.seq)
+    }
+  }
+  return surface
+}
+function visibleRealUsers(events) {
+  return finalSurface(events).map((seq) => events[seq])
+    .filter((event) => event.type === 'user/message' && (event.data?.source?.kind === undefined || event.data.source.kind === 'user'))
+}
+
+const candidates = inspectMergeCandidates(localEvents, packEvents)
+assert.equal(candidates.local.units > candidates.pack.units, true)
+assert.equal(candidates.pack.chronologyIssues, 0)
+assert.ok(candidates.local.chronologyIssues > 0, 'damaged base is detected as out of order')
+assert.equal(candidates.pack.missing, 1, 'only the absent B turn is missing from the healthy backup')
+assert.equal(candidates.pack.missingUnits.length, 1)
+assert.equal(candidates.pack.missingUnits[0].text, 'B-other-computer')
+
+for (const merged of [mergeSessionEvents(localEvents, packEvents), mergeSessionEvents(packEvents, localEvents)]) {
+  assert.equal(validateMergedSessionEvents(merged), true)
+  assert.deepEqual(visibleRealUsers(merged).map((event) => event.data.content[0].text), [
+    'prefix-user', 'C-rebuilt-old', 'B-other-computer', 'A-dec30-early', 'D-dec30-mid', 'E1-dec30-late', 'E2-dec30-latest',
+  ])
+  const visible = visibleRealUsers(merged)
+  assert.equal(visible.some((event) => event.data.content[0].text.startsWith('hidden-old')), false, 'compacted raw history stays shadowed')
+  for (let i = 1; i < visible.length; i += 1) assert.ok(visible[i].time > visible[i - 1].time, 'visible turns are chronological')
+  assert.equal(merged.filter((event) => event.type === 'compaction/summary').length, 1, 'compaction summary survives suffix rebuild')
+  assert.equal(merged.filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'compact-checkpoint').length, 1)
+  assert.deepEqual(merged.filter((event) => event.type === 'turn/start').map((event) => event.data.turn), [1, 2, 3, 4, 5, 6, 7, 8])
+  const turns = merged.filter((event) => event.type === 'turn/start')
+  for (let i = 1; i < turns.length; i += 1) assert.ok(turns[i].time >= turns[i - 1].time, 'raw stored turn order is chronological')
+  const title = merged.filter((event) => event.type === 'session/title').at(-1)
+  assert.equal(title.data.title, '修复后的最新标题')
+  assert.equal(title.data.messageSeqs.length, 1)
+  assert.equal(merged[title.data.messageSeqs[0]].data.id, 'u-E1', 'rebuilt suffix title reference is remapped')
+  assert.equal(merged[title.data.messageSeqs[0]].data.content[0].text, 'E1-dec30-late')
+}
+
+assert.throws(() => mergeSessionEvents(localEvents, localEvents), /时间顺序异常/)
+console.log('merge-chronology-smoke: PASS')
